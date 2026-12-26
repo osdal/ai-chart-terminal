@@ -51,6 +51,10 @@ echo Программа установлена в %CD%
 set "BASH=%ProgramFiles%\Git\bin\bash.exe"
 if not exist "%BASH%" set "BASH=%LocalAppData%\Programs\Git\bin\bash.exe"
 "%BASH%" -c "sed -i 's/\r$//' install.sh && bash install.sh"
+if errorlevel 1 goto done
+powershell -NoProfile -Command "$d = [Environment]::GetFolderPath('Desktop'); $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'AI Chart Terminal.lnk')); $l.TargetPath = (Join-Path (Get-Location) 'start.bat'); $l.WorkingDirectory = (Get-Location).Path; $l.Save()"
+if errorlevel 1 (echo Не удалось создать ярлык.) else echo Ярлык "AI Chart Terminal" создан на рабочем столе.
+:done
 pause
 exit /b
 
