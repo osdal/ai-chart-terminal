@@ -39,6 +39,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# Windows (Git Bash): Python часто называется python, а его вывод содержит \r
+PY=""
+for c in python3 python; do "$c" -c "" >/dev/null 2>&1 && { PY="$c"; break; }; done
+[ -z "$PY" ] || python3() { command "$PY" "$@" | tr -d '\r'; }
+
 die() { printf '\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 echo "=== Trading AI Bot — установка (free) ==="
@@ -46,7 +51,7 @@ echo "=== Trading AI Bot — установка (free) ==="
 # ---------- 0. Проверки ----------
 command -v docker >/dev/null 2>&1 || die "docker не найден. Установите Docker: https://docs.docker.com/get-docker/"
 docker compose version >/dev/null 2>&1 || die "нужен docker compose v2 (плагин compose)."
-command -v python3 >/dev/null 2>&1 || die "python3 не найден (нужен для настройки конфига и .env.live)."
+[ -n "$PY" ] || die "python3 не найден (нужен для настройки конфига и .env.live)."
 
 # ---------- 1. Выбор пары ----------
 shopt -s nullglob
