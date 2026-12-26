@@ -13,7 +13,22 @@ if errorlevel 1 call :offer "Docker Desktop" Docker.DockerDesktop
 if defined RESTART goto restart
 
 docker info >nul 2>&1
-if errorlevel 1 goto nodocker
+if not errorlevel 1 goto ready
+
+set "DD=%ProgramFiles%\Docker\Docker\Docker Desktop.exe"
+if not exist "%DD%" goto nodocker
+echo Запускаю Docker Desktop, это может занять несколько минут...
+start "" "%DD%"
+set TRIES=0
+:wait
+ping -n 6 127.0.0.1 >nul
+docker info >nul 2>&1
+if not errorlevel 1 goto ready
+set /a TRIES+=1
+if %TRIES% lss 36 goto wait
+goto nodocker
+
+:ready
 
 echo.
 echo Куда установить программу? Пример: D:\ai-chart-terminal
