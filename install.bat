@@ -31,13 +31,10 @@ goto nodocker
 :ready
 
 echo.
-echo Куда установить программу? Пример: D:\ai-chart-terminal
+echo Выберите папку установки в открывшемся окне.
 set DEST=
-set /p DEST=Введите путь или нажмите Enter, чтобы выбрать мышкой: 
-if defined DEST goto typed
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Выберите папку для установки (Отмена - оставить текущую)'; $o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true}; if ($f.ShowDialog($o) -eq 'OK') { $p = $f.SelectedPath; if ((Split-Path $p -Leaf) -ne 'ai-chart-terminal') { $p = Join-Path $p 'ai-chart-terminal' }; $p }"`) do set "DEST=%%i"
 if not defined DEST goto run
-:typed
 set "DEST=%DEST:"=%"
 if "%DEST:~-1%"=="\" set "DEST=%DEST%ai-chart-terminal"
 if /i "%DEST%"=="%CD%" goto run
