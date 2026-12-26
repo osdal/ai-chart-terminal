@@ -2,7 +2,7 @@
 # ============================================================
 #  Trading AI Bot — установщик free-версии
 #  «Ручной терминал для фьючерсов Binance с AI-разбором графика»
-#  Free: одна торговая пара, только ручные заявки, без авто-трейда.
+#  Free: одна активная пара одновременно, только ручные заявки, без авто-трейда.
 #  Требования: docker, docker compose v2, python3.
 #  Ключи Binance вводятся в дашборде после установки.
 # ============================================================
@@ -54,57 +54,15 @@ command -v docker >/dev/null 2>&1 || die "docker не найден. Устано
 docker compose version >/dev/null 2>&1 || die "нужен docker compose v2 (плагин compose)."
 [ -n "$PY" ] || die "python3 не найден (нужен для настройки конфига и .env.live)."
 
-# ---------- 1. Выбор пары ----------
+# ---------- 1. Пары ----------
+# Доступны все пары; одновременно в free работает одна (проверяет API).
 shopt -s nullglob
 CONFIGS=(bot/configs/live/config_*.yaml)
 shopt -u nullglob
 [ "${#CONFIGS[@]}" -gt 0 ] || die "не найдено ни одного конфига в bot/configs/live/"
 
-# Символ пары берём из поля symbol в YAML (например BTCUSDT), иначе — из имени файла.
-symbol_of() {
-  python3 - "$1" <<'PY'
-import os, re, sys
-path = sys.argv[1]
-sym = ""
-try:
-    for ln in open(path, encoding="utf-8"):
-        m = re.match(r"^symbol:\s*['\"]?([A-Za-z0-9_/-]+)['\"]?\s*$", ln.strip())
-        if m:
-            sym = m.group(1).upper()
-            break
-except OSError:
-    pass
-if not sym:
-    stem = os.path.splitext(os.path.basename(path))[0]
-    if stem.startswith("config_"):
-        stem = stem[len("config_"):]
-    sym = stem.upper()
-print(sym)
-PY
-}
-
-if [ "${#CONFIGS[@]}" -eq 1 ]; then
-  CONFIG="${CONFIGS[0]}"
-  SYMBOL="$(symbol_of "$CONFIG")"
-  echo "Пара: $SYMBOL (единственный конфиг в репозитории)"
-else
-  echo "Доступные пары:"
-  PAIRS=()
-  for i in "${!CONFIGS[@]}"; do
-    pair="$(symbol_of "${CONFIGS[$i]}")"
-    PAIRS+=("$pair")
-    echo "  $((i+1)). $pair ($(basename "${CONFIGS[$i]}"))"
-  done
-  read -rp "Выбери пару [1-${#CONFIGS[@]}]: " CHOICE
-  if ! [[ "${CHOICE:-}" =~ ^[1-9][0-9]*$ ]] || [ "$CHOICE" -lt 1 ] || [ "$CHOICE" -gt "${#CONFIGS[@]}" ]; then
-    die "некорректный выбор"
-  fi
-  CONFIG="${CONFIGS[$((CHOICE-1))]}"
-  SYMBOL="${PAIRS[$((CHOICE-1))]}"
-fi
-echo "Выбрана пара: $SYMBOL"
-
-# ---------- 2. Free-ограничения в конфиге ----------
+# ---------- 2. Ручной режим во всех конфигах ----------
+for CONFIG in "${CONFIGS[@]}"; do
 python3 - "$CONFIG" <<'PY'
 import sys
 
@@ -149,18 +107,8 @@ lines = replace_list_with_empty(lines, "enabled_presets", add_if_missing=True)
 lines = replace_list_with_empty(lines, "presets", add_if_missing=False)
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
-echo "Free-ограничения применены: auto_mode=false, trade_mode=manual, enabled_presets=[]"
-
-# ---------- 3. Оставить одну пару (лишние конфиги — в disabled/) ----------
-DISABLED_DIR="bot/configs/disabled"
-shopt -s nullglob
-for f in bot/configs/live/config_*.yaml; do
-  [ "$f" = "$CONFIG" ] && continue
-  mkdir -p "$DISABLED_DIR"
-  mv "$f" "$DISABLED_DIR/"
-  echo "  отключён (перенесён в $DISABLED_DIR): $(basename "$f")"
 done
-shopt -u nullglob
+echo "Пар доступно: ${#CONFIGS[@]}. Одновременно в free работает только одна."
 
 # ---------- 4. .env.live и ключи ----------
 if [ ! -f .env.live ]; then
@@ -252,13 +200,13 @@ echo ""
 echo "=== Готово ==="
 echo "  API:       http://localhost:5101"
 echo "  Dashboard: http://localhost:5276"
-echo "  Пара:      $SYMBOL (free: одна пара, только ручные заявки, без авто-трейда)"
+echo "  Пар:       ${#CONFIGS[@]} (free: одна активная, только ручные заявки, без авто-трейда)"
 echo ""
 echo "Дальше:"
 echo "  0. В дашборде введите ключи Binance (кнопка «Ключи Binance»)."
 echo "  1. Открой дашборд: http://localhost:5276"
 echo "  2. Убедись, что режим — «Ручной: только разовые ручные входы»."
-echo "  3. Нажми Start у бота $SYMBOL и затем Arm (разрешить торговлю)."
+echo "  3. Нажми Start у нужной пары и затем Arm (разрешить торговлю)."
 echo "  4. Создавай ручную заявку в дашборде."
 echo ""
 echo "Логи:    ./logs/  или  docker compose logs -f api-live"

@@ -455,7 +455,34 @@ export type StartBotResult = {
  * Используется роутом POST /bots/:symbol/start и авто-рестартом на старте
  * (index.ts -> autoRestartBots).
  */
-export async function startBotProcess(symbol: string): Promise<StartBotResult> {
+// Free-версия: одновременно работает только одна пара. Очередь исключает
+// гонку, когда два Start приходят одновременно.
+let startQueue: Promise<unknown> = Promise.resolve();
+
+export function startBotProcess(symbol: string): Promise<StartBotResult> {
+  const next = startQueue.then(async () => {
+    const limit = Number(process.env.MAX_ACTIVE_PAIRS) || 1;
+    const active: string[] = [];
+    for (const row of await db.select().from(botsTable)) {
+      if (row.symbol === symbol) continue;
+      const proc = botProcesses.get(row.symbol);
+      const alive = (proc && !proc.killed && proc.exitCode === null)
+        || (row.is_running && await findBotPid(row.symbol, row.bot_key));
+      if (alive) active.push(row.symbol);
+    }
+    if (active.length >= limit) {
+      return {
+        ok: false,
+        message: `В бесплатной версии работает только одна пара. Сначала остановите ${active.join(", ")}.`,
+      };
+    }
+    return launchBotProcess(symbol);
+  });
+  startQueue = next.catch(() => {});
+  return next;
+}
+
+async function launchBotProcess(symbol: string): Promise<StartBotResult> {
   // Проверяем не запущен ли уже (через Map или через поиск PID).
   // ВАЖНО: exitCode !== null означает, что процесс уже завершился, даже если
   // событие exit не дошло до нас (например, при рестарте API). Такой «зомби»
