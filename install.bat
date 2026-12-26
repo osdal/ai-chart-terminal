@@ -15,6 +15,21 @@ if defined RESTART goto restart
 docker info >nul 2>&1
 if errorlevel 1 goto nodocker
 
+echo.
+echo Куда установить программу? Пример: D:\ai-chart-terminal
+set DEST=
+set /p DEST=Папка (Enter - оставить текущую): 
+if not defined DEST goto run
+set "DEST=%DEST:"=%"
+if "%DEST:~-1%"=="\" set "DEST=%DEST%ai-chart-terminal"
+if /i "%DEST%"=="%CD%" goto run
+robocopy "%CD%" "%DEST%" /E /NFL /NDL /NJH /NJS /XD .git node_modules "%CD%\data" "%CD%\logs" "%DEST%" /XF .env.live
+if errorlevel 8 goto copyfail
+cd /d "%DEST%"
+if errorlevel 1 goto copyfail
+echo Программа установлена в %CD%
+
+:run
 set "BASH=%ProgramFiles%\Git\bin\bash.exe"
 if not exist "%BASH%" set "BASH=%LocalAppData%\Programs\Git\bin\bash.exe"
 "%BASH%" -c "sed -i 's/\r$//' install.sh && bash install.sh"
@@ -40,5 +55,10 @@ exit /b 1
 
 :nodocker
 echo Запустите Docker Desktop, дождитесь загрузки и запустите install.bat снова.
+pause
+exit /b 1
+
+:copyfail
+echo Не удалось скопировать файлы. Выберите другую папку и запустите install.bat снова.
 pause
 exit /b 1

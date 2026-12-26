@@ -6,6 +6,8 @@
 #  Остановка:  docker compose down
 # ============================================================
 
+name: ai-chart-terminal
+
 services:
   api-live:
     build:
