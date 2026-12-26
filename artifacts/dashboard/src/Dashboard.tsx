@@ -4,7 +4,7 @@ import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
-import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder } from "./hooks/useApi";
+import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder , fetchIndicators } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -1213,6 +1213,24 @@ export default function Dashboard() {
   // Рекомендательные ATR/EMA20 по символам (ключ — symbol). На торговлю не влияют.
   const [indicators, setIndicators] = useState<Record<string, MarketIndicator>>({});
   const [indicatorsLoading, setIndicatorsLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const loadIndicators = async () => {
+      try {
+        // Пустой список: API берёт все пары из базы.
+        const res = await fetchIndicators([]);
+        if (alive) setIndicators(Object.fromEntries(res.indicators.map(i => [i.symbol, i])));
+      } catch (e) {
+        console.error("indicators:", e);
+      } finally {
+        if (alive) setIndicatorsLoading(false);
+      }
+    };
+    loadIndicators();
+    const timer = setInterval(loadIndicators, 60_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, []);
   const [trades, setTrades] = useState<Trade[]>([]);
   // Сырой список ВСЕХ сделок (включая rejected) — нужен BotCard, чтобы скрыть
   // позицию, открытую отклонённым сигналом. В `trades` rejected уже отфильтрованы,
