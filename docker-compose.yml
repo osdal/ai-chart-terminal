@@ -1,7 +1,7 @@
 # ============================================================
 #  Trading AI Bot — free-версия (только live-стек)
-#  API:        http://localhost:5001
-#  Dashboard:  http://localhost:5176
+#  API:        http://localhost:5101
+#  Dashboard:  http://localhost:5276
 #  Установка:  ./install.sh
 #  Остановка:  docker compose down
 # ============================================================
@@ -19,7 +19,7 @@ services:
     working_dir: /app
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5001:5001"
+      - "127.0.0.1:5101:5001"
     volumes:
       - ./bot:/app/bot
       - ./data:/app/data
@@ -59,7 +59,7 @@ services:
     working_dir: /app
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5176:5176"
+      - "127.0.0.1:5276:5176"
     volumes:
       - ./artifacts/dashboard/src:/app/artifacts/dashboard/src
       - ./artifacts/dashboard/index.html:/app/artifacts/dashboard/index.html

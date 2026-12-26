@@ -20,7 +20,7 @@ if errorlevel 1 goto fail
 echo Жду загрузки дашборда...
 set TRIES=0
 :page
-curl -s -o nul http://localhost:5176
+curl -s -o nul http://localhost:5276
 if not errorlevel 1 goto open
 ping -n 3 127.0.0.1 >nul
 set /a TRIES+=1
@@ -28,7 +28,7 @@ if %TRIES% lss 60 goto page
 goto fail
 
 :open
-start "" http://localhost:5176
+start "" http://localhost:5276
 exit /b
 
 :fail
