@@ -105,6 +105,7 @@ async function buildAll() {
     // Resolve the workspace lib packages from the repo root: the previous
     // /opt-only absolute paths broke every build outside the Oracle host.
     alias: {
+      "@workspace/db/schema": path.resolve(artifactDir, "../../lib/db/src/schema/index.ts"),
       "@workspace/db": path.resolve(artifactDir, "../../lib/db/src/index.ts"),
       "@workspace/api-zod": path.resolve(artifactDir, "../../lib/api-zod/src/index.ts"),
     },
