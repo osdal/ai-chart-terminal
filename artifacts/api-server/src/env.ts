@@ -39,11 +39,7 @@ if (fs.existsSync(envPath)) {
       `[env] Loaded ${envPath} (BOT_ENV=${envName}, BINANCE_TESTNET=${testnet}, ` +
         `BINANCE_API_KEY=${hasKey}, BINANCE_API_SECRET=${hasSecret})`,
     );
-    if (scoped && envName === "live" && (hasKey === "missing" || hasSecret === "missing")) {
-      throw new Error(
-        "[env] BOT_ENV=live but BINANCE_API_KEY/BINANCE_API_SECRET are empty in .env.live — refusing to start",
-      );
-    }
+
   }
 } else {
   console.warn(`[env] Env file not found at ${envPath}; relying on process env`);

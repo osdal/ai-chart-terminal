@@ -23,7 +23,7 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./artifacts/api-server/src:/app/artifacts/api-server/src
-      - ./.env.live:/app/.env.live:ro
+      - ./.env.live:/app/.env.live
     environment:
       BOT_ENV: live
       PORT: "5001"

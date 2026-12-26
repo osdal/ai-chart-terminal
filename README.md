@@ -18,7 +18,7 @@
 
 - Docker Desktop (Windows/macOS) или Docker Engine + `docker compose` v2 (Linux);
 - `python3` (нужен установщику для правки YAML и `.env.live`);
-- Binance Futures API key и secret (включите фьючерсы; вывод средств можно и нужно запретить);
+- Binance Futures API key и secret — вводятся в дашборде после установки (включите фьючерсы; вывод средств можно и нужно запретить);
 - по желанию — ключ Gemini / OpenRouter / Groq для автоматического AI-разбора.
 
 ## Установка (free)
@@ -37,7 +37,7 @@ chmod +x install.sh
 1. проверяет `docker`, `docker compose` и `python3`;
 2. берёт пару из `bot/configs/live/` (в free она одна — BTCUSDT);
 3. применяет free-ограничения к конфигу: `auto_mode: false`, `trade_mode: manual`, `enabled_presets: []`;
-4. создаёт `.env.live` из `.env.live.example`, спрашивает Binance API key/secret (ввод secret скрыт) и по желанию `GEMINI_API_KEY`;
+4. создаёт `.env.live` из `.env.live.example`, ключи не спрашивает: они вводятся в дашборде после установки;
 5. создаёт локальные env-файлы дашборда из шаблонов;
 6. включает глобальный режим **«Ручной»** — только он разрешает исполнение ручных заявок;
 7. собирает и запускает стек: `docker compose up -d --build api-live dashboard-live`.

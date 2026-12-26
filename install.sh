@@ -4,6 +4,7 @@
 #  «Ручной терминал для фьючерсов Binance с AI-разбором графика»
 #  Free: одна торговая пара, только ручные заявки, без авто-трейда.
 #  Требования: docker, docker compose v2, python3.
+#  Ключи Binance вводятся в дашборде после установки.
 # ============================================================
 
 # ---------- 0. Риск-предупреждение и подтверждение ----------
@@ -210,36 +211,10 @@ is_placeholder() {
   esac
 }
 
-CUR_KEY="$(get_env BINANCE_API_KEY)"
-CUR_SECRET="$(get_env BINANCE_API_SECRET)"
-NEED_KEYS=1
-if ! is_placeholder "$CUR_KEY" && ! is_placeholder "$CUR_SECRET"; then
-  NEED_KEYS=0
-  echo "Binance-ключи уже заданы в .env.live (ключ ${#CUR_KEY} символов)."
-  read -rp "Заменить ключи Binance? [y/N]: " ANS
-  case "${ANS,,}" in
-    y|yes|д|да) NEED_KEYS=1 ;;
-    *) NEED_KEYS=0 ;;
-  esac
-fi
-if [ "$NEED_KEYS" -eq 1 ]; then
-  read -rp "Binance API key: " BINANCE_API_KEY
-  read -rsp "Binance API secret (ввод скрыт): " BINANCE_API_SECRET; echo
-  [ -n "${BINANCE_API_KEY:-}" ] || die "Binance API key не может быть пустым"
-  [ -n "${BINANCE_API_SECRET:-}" ] || die "Binance API secret не может быть пустым"
-  set_env BINANCE_API_KEY "$BINANCE_API_KEY"
-  set_env BINANCE_API_SECRET "$BINANCE_API_SECRET"
-fi
-
-CUR_AI="$(get_env GEMINI_API_KEY)"
-if is_placeholder "$CUR_AI"; then
-  read -rp "GEMINI_API_KEY для AI-разбора (Enter — пропустить): " GEMINI_KEY
-  if [ -n "${GEMINI_KEY:-}" ]; then
-    set_env GEMINI_API_KEY "$GEMINI_KEY"
-  elif [ -n "$CUR_AI" ]; then
-    set_env GEMINI_API_KEY ""
-  fi
-fi
+# Ключи вводятся позже в дашборде; шаблонные значения очищаем
+for name in BINANCE_API_KEY BINANCE_API_SECRET GEMINI_API_KEY; do
+  if is_placeholder "$(get_env "$name")"; then set_env "$name" ""; fi
+done
 
 # ---------- 5. env-файлы дашборда ----------
 [ -f artifacts/dashboard/.env ] || cp artifacts/dashboard/.env.example artifacts/dashboard/.env
@@ -280,6 +255,7 @@ echo "  Dashboard: http://localhost:5176"
 echo "  Пара:      $SYMBOL (free: одна пара, только ручные заявки, без авто-трейда)"
 echo ""
 echo "Дальше:"
+echo "  0. В дашборде введите ключи Binance (кнопка «Ключи Binance»)."
 echo "  1. Открой дашборд: http://localhost:5176"
 echo "  2. Убедись, что режим — «Ручной: только разовые ручные входы»."
 echo "  3. Нажми Start у бота $SYMBOL и затем Arm (разрешить торговлю)."

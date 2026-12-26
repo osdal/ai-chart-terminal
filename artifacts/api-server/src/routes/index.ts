@@ -11,6 +11,7 @@ import indicatorsRouter  from "./indicators";
 import liveRouter        from "./live";
 import manualOrdersRouter from "./manual-orders";
 import marketRouter      from "./market";
+import keysRouter        from "./keys";
 
 const router = Router();
 
@@ -27,5 +28,6 @@ router.use("/indicators",   indicatorsRouter);
 router.use("/live",         liveRouter);
 router.use("/manual-orders", manualOrdersRouter);
 router.use("/market",       marketRouter);
+router.use("/keys",         keysRouter);
 
 export default router;
