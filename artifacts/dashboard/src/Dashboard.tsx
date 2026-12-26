@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import ManualTradeDialog from "./ManualTradeDialog";
+import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
@@ -2187,6 +2188,9 @@ export default function Dashboard() {
               <TabsTrigger value="chart" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
                 <TrendingUp className="w-4 h-4 mr-1.5" />PnL Chart
               </TabsTrigger>
+              <TabsTrigger value="recommendations" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
+                Рекомендации
+              </TabsTrigger>
               <TabsTrigger value="trades" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
                 <BarChart2 className="w-4 h-4 mr-1.5" />Trades
               </TabsTrigger>
@@ -2211,6 +2215,15 @@ export default function Dashboard() {
               </Card>
             </TabsContent>
 
+            <TabsContent value="recommendations" className="mt-4">
+              <RecommendationsTab
+                indicators={Object.values(indicators)}
+                bots={bots}
+                loading={indicatorsLoading}
+                onChanged={load}
+                onOpenManual={setManualSymbol}
+              />
+            </TabsContent>
             <TabsContent value="trades" className="mt-4">
               <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <select
