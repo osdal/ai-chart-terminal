@@ -23,6 +23,12 @@ import { dailyLossEnabled } from "../lib/dailyLossFlag";
 import { getLiveAccount } from "../lib/account-balance";
 import { currentBan } from "../lib/binanceBan";
 import { BOT_DIR, BOT_ENV } from "../botPaths";
+import {
+  globalLimitsFilePath,
+  runtimeSettingBool,
+  runtimeSettingNumber,
+  storedBotSetting,
+} from "../lib/botSettings";
 
 const router = Router();
 
@@ -32,7 +38,7 @@ const __dirname = path.dirname(__filename);
 const CONFIG_PATH = process.env.RISK_CONFIG_PATH ||
   path.resolve(__dirname, "../../../../bot/risk_config.yaml");
 
-const GLOBAL_LIMITS_FILE = path.resolve(BOT_DIR, "..", "data", `global_limits_${BOT_ENV}.json`);
+const GLOBAL_LIMITS_FILE = globalLimitsFilePath(BOT_ENV);
 
 interface GlobalLimits {
   max_positions: number;
@@ -199,17 +205,53 @@ function readConfig(): { max_positions: number; max_positions_with_expired: numb
         ? sanitizeIgnoreAfterHours(raw.max_positions_ignore_after_hours, def.max_positions_ignore_after_hours)
         : def.max_positions_ignore_after_hours,
     };
-    return applyEnvOverrides(cfg, def, { positionLimitsFromFile: Boolean(fileLimits) });
+    return applyStoredRuntime(
+      applyEnvOverrides(cfg, def, { positionLimitsFromFile: Boolean(fileLimits) }),
+    );
   } catch {
     const fileLimits = readGlobalLimitsFromFile();
     const limits = fileLimits ?? readGlobalLimits();
-    return applyEnvOverrides({
-      ...def,
-      max_positions: limits.max_positions,
-      max_positions_with_expired: limits.max_positions_with_expired,
-      max_position_loss_pct: limits.max_position_loss_pct,
-    }, def, { positionLimitsFromFile: Boolean(fileLimits) });
+    return applyStoredRuntime(
+      applyEnvOverrides({
+        ...def,
+        max_positions: limits.max_positions,
+        max_positions_with_expired: limits.max_positions_with_expired,
+        max_position_loss_pct: limits.max_position_loss_pct,
+      }, def, { positionLimitsFromFile: Boolean(fileLimits) }),
+    );
   }
+}
+
+/** Значения, сохранённые на /settings, имеют приоритет над env/risk_config. */
+function applyStoredRuntime<
+  T extends {
+    loss_streak_trigger: number;
+    loss_pause_signals: number;
+    max_free_debt_usd: number;
+    daily_loss_limit_usd: number;
+    pause_timeout_minutes: number;
+    max_positions_ignore_after_hours: number;
+  },
+>(cfg: T): T {
+  const num = (key: string): number | null => {
+    const raw = storedBotSetting(BOT_ENV, key);
+    if (raw === undefined || raw === null || raw === "") return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  };
+  const streak = num("loss_streak_trigger");
+  if (streak !== null && streak >= 1) cfg.loss_streak_trigger = Math.floor(streak);
+  const signals = num("loss_pause_signals");
+  if (signals !== null && signals >= 0) cfg.loss_pause_signals = Math.floor(signals);
+  const debt = num("max_free_debt_usd");
+  if (debt !== null && debt >= 0) cfg.max_free_debt_usd = debt;
+  const daily = num("daily_loss_limit_usd");
+  if (daily !== null && daily >= 0) cfg.daily_loss_limit_usd = daily;
+  const pause = num("pause_timeout_minutes");
+  if (pause !== null && pause >= 0) cfg.pause_timeout_minutes = pause;
+  const ignore = num("max_positions_ignore_after_hours");
+  if (ignore !== null && ignore >= 0) cfg.max_positions_ignore_after_hours = ignore;
+  return cfg;
 }
 
 async function getControlRow() {
@@ -390,7 +432,7 @@ router.post("/check", async (req, res) => {
     // База — баланс на начало дня по Киеву, порог — bot.total_loss_pct (live)
     // либо DAILY_LOSS_LIMIT_USD (testnet). Единая формула с kill-switch.
     // При DAILY_LOSS_ENABLED=false лимит не считаем и входы по нему не блокируем.
-    const dailyEnabled = dailyLossEnabled();
+    const dailyEnabled = runtimeSettingBool("daily_loss_enabled", dailyLossEnabled());
     const daily = dailyEnabled
       ? await dailyRiskSnapshot({
         pct: botTotalLossPct,

@@ -11,6 +11,7 @@
  * иначе риск-контроль молча отключается (fail-safe, а не fail-open).
  */
 import { binanceRequest, syncBinanceTime } from "../grid-orders-lib";
+import { runtimeSettingNumber } from "./botSettings";
 
 /** Сколько живёт закэшированный баланс. */
 const BALANCE_TTL_MS = 60_000;
@@ -24,7 +25,9 @@ const RETRY_COOLDOWN_MS = 15_000;
 
 /** Fallback-депозит из env (USD), если Binance недоступен. */
 export function fallbackDepositUsd(): number {
-  const n = Number(process.env.DEPOSIT_USD || "10");
+  const envN = Number(process.env.DEPOSIT_USD || "10");
+  const fallback = Number.isFinite(envN) && envN > 0 ? envN : 10;
+  const n = runtimeSettingNumber("deposit_usd", fallback);
   return Number.isFinite(n) && n > 0 ? n : 10;
 }
 

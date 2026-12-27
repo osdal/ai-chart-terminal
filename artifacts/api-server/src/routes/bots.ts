@@ -20,6 +20,8 @@ import {
   lockPrefix,
 } from "../botPaths";
 import { loadClientCredentials } from "../lib/keystore";
+import { licenseBlockMessage, licenseStatus } from "../lib/license";
+import { runtimeEnvOverrides, runtimeSettingBool } from "../lib/botSettings";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -203,7 +205,8 @@ export async function reconcileBotRunningStates(): Promise<string[]> {
 }
 
 function autoRestartEnabled(): boolean {
-  return String(process.env.AUTO_RESTART_BOTS ?? "true").toLowerCase() !== "false";
+  const envOn = String(process.env.AUTO_RESTART_BOTS ?? "true").toLowerCase() !== "false";
+  return runtimeSettingBool("auto_restart_bots", envOn);
 }
 
 // Когда и сколько раз авто-поднимали символ (анти-цикл для вечно падающих).
@@ -337,7 +340,6 @@ router.put("/:symbol/config", async (req, res) => {
   } catch (e) { res.status(500).json({ error: String(e) }); }
 });
 
-const BOT_ENV = (process.env.BOT_ENV || "live").trim().toLowerCase();
 const GLOBAL_CHAIN_LEGS_FILE = process.env.MAX_CHAIN_LEGS_FILE || (
   BOT_ENV === "testnet"
     ? "/app/data/max_chain_legs_testnet.json"
@@ -455,13 +457,18 @@ export type StartBotResult = {
  * Используется роутом POST /bots/:symbol/start и авто-рестартом на старте
  * (index.ts -> autoRestartBots).
  */
-// Free-версия: одновременно работает только одна пара. Очередь исключает
-// гонку, когда два Start приходят одновременно.
+// Free-версия: одновременно работает только одна пара (жёстко, независимо от
+// env MAX_ACTIVE_PAIRS). PRO-версия: до 66 пар только при активной лицензии.
+// Очередь исключает гонку, когда два Start приходят одновременно.
 let startQueue: Promise<unknown> = Promise.resolve();
 
 export function startBotProcess(symbol: string): Promise<StartBotResult> {
   const next = startQueue.then(async () => {
-    const limit = Number(process.env.MAX_ACTIVE_PAIRS) || 1;
+    const lic = licenseStatus();
+    if (lic.edition === "pro" && !lic.canStartNewEntries) {
+      return { ok: false, message: licenseBlockMessage(lic) };
+    }
+    const limit = lic.edition === "pro" ? lic.maxActivePairs : 1;
     const active: string[] = [];
     for (const row of await db.select().from(botsTable)) {
       if (row.symbol === symbol) continue;
@@ -473,7 +480,9 @@ export function startBotProcess(symbol: string): Promise<StartBotResult> {
     if (active.length >= limit) {
       return {
         ok: false,
-        message: `В бесплатной версии работает только одна пара. Сначала остановите ${active.join(", ")}.`,
+        message: lic.edition === "pro"
+          ? `Достигнут лимит активных пар PRO (${limit}). Сначала остановите ${active.join(", ")}.`
+          : `В бесплатной версии работает только одна пара. Сначала остановите ${active.join(", ")}.`,
       };
     }
     return launchBotProcess(symbol);
@@ -570,6 +579,7 @@ async function launchBotProcess(symbol: string): Promise<StartBotResult> {
 
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
+    ...runtimeEnvOverrides(BOT_ENV),
     BOT_KEY: botKey,
     BOT_CLIENT_ID: String(clientId),
   };
@@ -824,6 +834,83 @@ router.post("/:symbol/disarm", async (req, res) => {
  * только что остановленных ботов обратно, и «Stop All» будет выглядеть как
  * мгновенный рестарт. Возвращает список остановленных символов.
  */
+/**
+ * Перезапускает ТОЛЬКО ранее запущенных ботов, сохраняя state-файлы.
+ * Используется кнопкой «Перезапустить запущенных ботов» на /settings после
+ * изменения структурных/restart-настроек или ключей Binance.
+ */
+export async function restartRunningBots(): Promise<{
+  restarted: string[];
+  failed: Array<{ symbol: string; error?: string; message?: string }>;
+  stopped: string[];
+}> {
+  const runningRows = await db.select().from(botsTable).where(eq(botsTable.is_running, true));
+  const targetSet = new Set<string>();
+  for (const row of runningRows) targetSet.add(String(row.symbol).toUpperCase());
+  for (const [symbol, proc] of botProcesses) {
+    if (proc && !proc.killed) targetSet.add(String(symbol).toUpperCase());
+  }
+  const symbols = Array.from(targetSet).sort();
+  if (symbols.length === 0) return { restarted: [], failed: [], stopped: [] };
+
+  const pids = new Map<string, number>();
+  const rowBySymbol = new Map<string, typeof runningRows[number]>();
+  for (const row of runningRows) rowBySymbol.set(String(row.symbol).toUpperCase(), row);
+  for (const symbol of symbols) {
+    const proc = botProcesses.get(symbol);
+    let pid: number | null = proc && !proc.killed ? proc.pid ?? null : null;
+    if (!pid) pid = await findBotPid(symbol, rowBySymbol.get(symbol)?.bot_key);
+    if (pid) pids.set(symbol, pid);
+    if (proc && !proc.killed) {
+      try { proc.kill(); } catch { /* ignore */ }
+    }
+    desiredRunning.delete(symbol);
+  }
+
+  const rawGraceMs = Number(process.env.STOP_ALL_GRACE_MS);
+  const graceMs = Number.isFinite(rawGraceMs) && rawGraceMs >= 0
+    ? Math.min(30_000, rawGraceMs)
+    : 8_000;
+  if (graceMs > 0) await new Promise((resolve) => setTimeout(resolve, graceMs));
+
+  for (const [symbol, pid] of pids) {
+    try { process.kill(pid, 0); } catch { continue; }
+    try { process.kill(pid, "SIGKILL"); } catch { /* уже завершился */ }
+    botProcesses.delete(symbol);
+  }
+  for (const symbol of symbols) {
+    const proc = botProcesses.get(symbol);
+    if (proc && proc.exitCode === null && !proc.killed) {
+      try { proc.kill("SIGKILL"); } catch { /* ignore */ }
+    }
+    botProcesses.delete(symbol);
+  }
+  botPidCache = null;
+
+  // Локи удаляем, state-файлы НЕ трогаем — бот восстановит SL/TP/позицию.
+  try {
+    const lockFiles = fs.readdirSync(BOT_DIR).filter((f) => f.startsWith(lockPrefix()));
+    for (const lockFile of lockFiles) {
+      try { fs.unlinkSync(path.join(BOT_DIR, lockFile)); } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+
+  if (symbols.length > 0) {
+    await db.update(botsTable)
+      .set({ is_running: false, updated_at: new Date().toISOString() })
+      .where(inArray(botsTable.symbol, symbols));
+  }
+
+  const restarted: string[] = [];
+  const failed: Array<{ symbol: string; error?: string; message?: string }> = [];
+  for (const symbol of symbols) {
+    const result = await startBotProcess(symbol);
+    if (result.ok) restarted.push(symbol);
+    else failed.push({ symbol, error: result.error, message: result.message });
+  }
+  return { restarted, failed, stopped: symbols };
+}
+
 export async function stopAllBotProcesses(): Promise<string[]> {
   const stoppedBots: string[] = [];
 

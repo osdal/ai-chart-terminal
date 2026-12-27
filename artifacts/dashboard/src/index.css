@@ -1,10 +1,38 @@
 @import "tailwindcss";
 
-/* ── Мобильная вёрстка ──────────────────────────────────────────────────────
-   iOS/Android: не даём браузеру самовольно увеличивать шрифт и убираем
-   «прыжок» ширины из-за горизонтальных скроллов. */
+:root {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #161b22;
+  --line: #2b3440;
+  --accent: #f0b90b;
+  --text: #e6edf3;
+  --muted: #8b949e;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono,
+code,
+pre,
+kbd,
+samp {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Вкладки и широкие таблицы прокручиваются пальцем, но полоса прокрутки
@@ -17,8 +45,29 @@ html {
   display: none;
 }
 
-/* iOS Safari автоматически зумит страницу, если у поля шрифт меньше 16px.
-   На телефоне это ломало ввод в узких полях; на десктопе размеры прежние. */
+/* Аккуратные тёмные скроллбары для длинных таблиц. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2b3440 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2b3440;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::selection {
+  background: rgba(240, 185, 11, 0.25);
+  color: #fff;
+}
+
+/* iOS Safari автоматически зумит страницу, если у поля шрифт меньше 16px. */
 @media (max-width: 640px) {
   input:not([type="checkbox"]):not([type="radio"]),
   select,
@@ -28,8 +77,7 @@ html {
 }
 
 /* Развёрнутый график ручного ордера. На телефоне в портретной ориентации
-   поворачиваем оверлей на 90° и растягиваем на весь экран: после поворота
-   телефона график занимает весь ландшафтный экран (ширина > высота). */
+   поворачиваем оверлей на 90° и растягиваем на весь экран. */
 .chart-fullscreen-overlay {
   position: fixed;
   inset: 0;
@@ -37,7 +85,7 @@ html {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: #09090b;
+  background-color: #0d1117;
 }
 @media (orientation: portrait) and (pointer: coarse),
   (orientation: portrait) and (max-width: 767px) {

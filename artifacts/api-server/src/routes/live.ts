@@ -15,6 +15,7 @@ import {
 } from "../lib/dailyRisk";
 import { dailyLossEnabled } from "../lib/dailyLossFlag";
 import { startBotProcess, stopAllBots } from "./bots";
+import { runtimeSettingBool, runtimeSettingNumber } from "../lib/botSettings";
 
 const router = Router();
 
@@ -71,7 +72,7 @@ export function isDailyLossTripped(): boolean {
 export async function checkDailyLossLimit(): Promise<void> {
   // Аварийный выключатель: при DAILY_LOSS_ENABLED=false не считаем лимит,
   // не останавливаем ботов и не делаем flatten.
-  if (!dailyLossEnabled()) return;
+  if (!runtimeSettingBool("daily_loss_enabled", dailyLossEnabled())) return;
   if (BOT_ENV !== "live") return;
   await checkDayRollover();
   if (dailyLossTripped) return;
@@ -79,7 +80,10 @@ export async function checkDailyLossLimit(): Promise<void> {
   let snap: Awaited<ReturnType<typeof dailyRiskSnapshot>>;
   try {
     snap = await dailyRiskSnapshot({
-      configuredUsd: Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      configuredUsd: runtimeSettingNumber(
+        "daily_loss_limit_usd",
+        Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      ),
     });
   } catch (e) {
     console.error("[live] daily loss snapshot failed:", String(e));
@@ -133,9 +137,11 @@ export async function checkDayRollover(): Promise<void> {
   dailyLossTripped = false;
   if (!wasTripped) return;
 
-  const enabled = dailyLossEnabled();
-  const autoStart = enabled
-    && String(process.env.DAILY_LOSS_AUTO_RESTART ?? "true").toLowerCase() !== "false";
+  const enabled = runtimeSettingBool("daily_loss_enabled", dailyLossEnabled());
+  const autoStart = enabled && runtimeSettingBool(
+    "daily_loss_auto_restart",
+    String(process.env.DAILY_LOSS_AUTO_RESTART ?? "true").toLowerCase() !== "false",
+  );
   console.log(
     `[live] NEW DAY ${today}: daily loss limit reset` +
     (autoStart
@@ -153,7 +159,10 @@ export async function checkDayRollover(): Promise<void> {
 router.get("/daily-loss", async (_req, res) => {
   try {
     const snap = await dailyRiskSnapshot({
-      configuredUsd: Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      configuredUsd: runtimeSettingNumber(
+        "daily_loss_limit_usd",
+        Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      ),
     });
     // wallet_balance_usd — ТЕКУЩИЙ баланс (тот же, что в /drawdown и
     // /trading/status). База на начало дня остаётся в `baseline`, от неё
@@ -201,7 +210,10 @@ router.get("/daily-loss", async (_req, res) => {
 router.post("/daily-loss/reset", async (_req, res) => {
   try {
     const snap = await dailyRiskSnapshot({
-      configuredUsd: Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      configuredUsd: runtimeSettingNumber(
+        "daily_loss_limit_usd",
+        Number(process.env.LIVE_DAILY_LOSS_LIMIT_USD || "0"),
+      ),
     });
     const wallet = await getWalletBalanceUsd({ fresh: true });
     const baseline = await resetBaselineTo(wallet + snap.unrealized, "manual");

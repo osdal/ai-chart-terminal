@@ -9,6 +9,7 @@ artifacts/*/dist/
 .env.*
 !.env.example
 !.env.live.example
+!.env.testnet.example
 
 # Данные и логи
 data/*

@@ -212,6 +212,8 @@ export class SlotReservations {
  */
 export function sanitizeMaxPositions(value: unknown, fallback: number): number {
   const n = Number(value);
-  if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+  // 0/мусор/NaN считаются «не задано»: используется fallback, т.к. явный 0
+  // не имеет смысла для лимита числа позиций.
+  if (Number.isFinite(n) && n > 0) return Math.floor(n);
   return fallback;
 }

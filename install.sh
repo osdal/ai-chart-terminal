@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # ============================================================
-#  Trading AI Bot — установщик free-версии
+#  Trading AI Bot — установщик локальной версии (Free / PRO)
 #  «Ручной терминал для фьючерсов Binance с AI-разбором графика»
 #  Free: одна активная пара одновременно, только ручные заявки, без авто-трейда.
+#  PRO:  все 66 пар одновременно после активации лицензии в дашборде.
 #  Требования: docker, docker compose v2, python3.
-#  Ключи Binance вводятся в дашборде после установки.
+#  Ключи Binance и AI вводятся на защищённой странице /settings после установки.
 # ============================================================
 
 # ---------- 0. Риск-предупреждение и подтверждение ----------
@@ -40,6 +41,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+EDITION="free"
+if grep -qE 'APP_EDITION.*"pro"' artifacts/api-server/src/edition.ts 2>/dev/null; then
+  EDITION="pro"
+fi
+
 # Windows (Git Bash): Python часто называется python, а его вывод содержит \r
 PY=""
 for c in python3 python; do "$c" -c "" >/dev/null 2>&1 && { PY="$c"; break; }; done
@@ -47,7 +53,7 @@ for c in python3 python; do "$c" -c "" >/dev/null 2>&1 && { PY="$c"; break; }; d
 
 die() { printf '\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
-echo "=== Trading AI Bot — установка (free) ==="
+echo "=== Trading AI Bot — установка (${EDITION}) ==="
 
 # ---------- 0. Проверки ----------
 command -v docker >/dev/null 2>&1 || die "docker не найден. Установите Docker: https://docs.docker.com/get-docker/"
@@ -61,8 +67,15 @@ CONFIGS=(bot/configs/live/config_*.yaml)
 shopt -u nullglob
 [ "${#CONFIGS[@]}" -gt 0 ] || die "не найдено ни одного конфига в bot/configs/live/"
 
+# ---------- 1b. Тестnet-конфигы (копия live, те же правки) ----------
+mkdir -p bot/configs/testnet
+cp -f bot/configs/live/config_*.yaml bot/configs/testnet/ 2>/dev/null || true
+
 # ---------- 2. Ручной режим во всех конфигах ----------
-for CONFIG in "${CONFIGS[@]}"; do
+shopt -s nullglob
+ALL_CONFIGS=("${CONFIGS[@]}" bot/configs/testnet/config_*.yaml)
+shopt -u nullglob
+for CONFIG in "${ALL_CONFIGS[@]}"; do
 python3 - "$CONFIG" <<'PY'
 import sys
 
@@ -108,8 +121,13 @@ lines = replace_list_with_empty(lines, "presets", add_if_missing=False)
 open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 done
-echo "Пар доступно: ${#CONFIGS[@]}. Одновременно в free работает только одна."
+if [ "$EDITION" = "pro" ]; then
+  echo "Пар доступно: ${#CONFIGS[@]}. После активации PRO-лицензии доступны все пары одновременно."
+else
+  echo "Пар доступно: ${#CONFIGS[@]}. Одновременно в free работает только одна."
+fi
 
+# ---------- 4. .env.live и ключи ----------
 # ---------- 4. .env.live и ключи ----------
 if [ ! -f .env.live ]; then
   cp .env.live.example .env.live
@@ -164,9 +182,20 @@ for name in BINANCE_API_KEY BINANCE_API_SECRET GEMINI_API_KEY; do
   if is_placeholder "$(get_env "$name")"; then set_env "$name" ""; fi
 done
 
+# .env.testnet: копия .env.live с тестnet-путями (ключи/пароль уже обработаны).
+if [ ! -f .env.testnet ]; then
+  cp .env.live .env.testnet
+  sed -i -e 's/^BOT_ENV=.*/BOT_ENV=testnet/' \
+       -e 's#^BOT_CONFIG_DIR=.*#BOT_CONFIG_DIR=./bot/configs/testnet#' \
+       -e 's#^DATABASE_PATH=.*#DATABASE_PATH=./data/bot_testnet.db#' .env.testnet
+  chmod 600 .env.testnet 2>/dev/null || true
+  echo "Создан .env.testnet (по .env.live, с тестnet-путями)"
+fi
+
 # ---------- 5. env-файлы дашборда ----------
 [ -f artifacts/dashboard/.env ] || cp artifacts/dashboard/.env.example artifacts/dashboard/.env
 [ -f artifacts/dashboard/.env.live ] || cp artifacts/dashboard/.env.live.example artifacts/dashboard/.env.live
+[ -f artifacts/dashboard/.env.testnet ] || cp artifacts/dashboard/.env.testnet.example artifacts/dashboard/.env.testnet 2>/dev/null || true
 
 # ---------- 6. Данные/логи и глобальный ручной режим ----------
 mkdir -p data logs
@@ -200,14 +229,36 @@ echo ""
 echo "=== Готово ==="
 echo "  API:       http://localhost:5101"
 echo "  Dashboard: http://localhost:5276"
-echo "  Пар:       ${#CONFIGS[@]} (free: одна активная, только ручные заявки, без авто-трейда)"
+echo "  Настройки: http://localhost:5276/settings"
+echo "  Testnet (профиль): API http://localhost:5102, Dashboard http://localhost:5277"
+echo "    Запуск: docker compose --profile testnet up -d api-testnet dashboard-testnet"
+SETTINGS_PASSWORD_SHOW="$(get_env SETTINGS_PASSWORD)"
+if [ -n "$SETTINGS_PASSWORD_SHOW" ]; then
+  echo "  Пароль /settings: ${SETTINGS_PASSWORD_SHOW}"
+  echo "  (хранится в .env.live как SETTINGS_PASSWORD; можно заменить)"
+fi
+if [ "$EDITION" = "pro" ]; then
+  echo "  Редакция:  PRO (все пары одновременно после активации лицензии)"
+  echo "  Пар:       ${#CONFIGS[@]} (лицензия активируется в панели «Лицензия» или на /settings)"
+else
+  echo "  Редакция:  Free (одна активная пара, только ручные заявки, без авто-трейда)"
+  echo "  Пар:       ${#CONFIGS[@]} (одновременно доступна одна)"
+fi
 echo ""
 echo "Дальше:"
-echo "  0. В дашборде введите ключи Binance (кнопка «Ключи Binance»)."
-echo "  1. Открой дашборд: http://localhost:5276"
-echo "  2. Убедись, что режим — «Ручной: только разовые ручные входы»."
-echo "  3. Нажми Start у нужной пары и затем Arm (разрешить торговлю)."
-echo "  4. Создавай ручную заявку в дашборде."
+echo "  0. Открой http://localhost:5276/settings и войди паролем /settings."
+echo "     Там задаются ключи Binance, бесплатный AI (Gemini/Groq/OpenRouter-free) и платный AI."
+echo "  1. Ключи Binance применяются к ботам после перезапуска (Stop/Start или «Перезапустить всех»)."
+if [ "$EDITION" = "pro" ]; then
+  echo "  2. Оплатите доступ USDT BEP20 на https://ai-chart.duckdns.org/pro/, получите код"
+  echo "     активации и введите его в дашборде в панели «Лицензия» или на /settings."
+else
+  echo "  2. Free-версия: PRO включается только через донат USDT BEP20 и код на"
+  echo "     https://ai-chart.duckdns.org/pro/ (ручного переключателя в локальной версии нет)."
+fi
+echo "  3. Открой дашборд http://localhost:5276 и убедись, что режим — «Ручной: только разовые ручные входы»."
+echo "  4. Нажми Start у нужной пары и затем Arm (разрешить торговлю)."
+echo "  5. Создавай ручную заявку в дашборде."
 echo ""
 echo "Логи:    ./logs/  или  docker compose logs -f api-live"
 echo "Остановка: docker compose down"

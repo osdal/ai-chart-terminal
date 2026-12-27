@@ -4466,8 +4466,8 @@ async def _run_live_or_paper(
                     except Exception as exc:
                         log.debug(f"[MANUAL] limit price fetch failed: {exc}")
                     # Авто-отмена по цене: для лимитного входа, если текущая
-                    # рыночная цена достигла/пересекла границу SL/TP плана
-                    # (LONG: цена упала до/ниже SL; SHORT: выросла до/выше TP),
+                    # рыночная цена уже пересекла границу SL плана
+                    # (LONG: упала до/ниже SL; SHORT: выросла до/выше SL),
                     # лимит не сработает по заданной цене — отменяем заявку.
                     try:
                         lp = float(limit_price)
@@ -4477,8 +4477,8 @@ async def _run_live_or_paper(
                                 if cur_px <= sl_px:
                                     return True
                             else:
-                                tp_px = lp * (1.0 - tp_pct / 100.0)
-                                if cur_px >= tp_px:
+                                sl_px = lp * (1.0 + sl_pct / 100.0)
+                                if cur_px >= sl_px:
                                     return True
                     except Exception as exc:
                         log.debug(f"[MANUAL] limit price check failed: {exc}")

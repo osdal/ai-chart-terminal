@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import ManualTradeDialog from "./ManualTradeDialog";
 import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
+import LicensePanel from "./LicensePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
-import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder , fetchIndicators } from "./hooks/useApi";
+import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -18,7 +19,7 @@ import {
 import {
   Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap,
   Play, Square, RefreshCw, Settings, Download, Trash2, Wallet, Coins, Layers,
-  CheckCircle2,
+  CheckCircle2, Search,
 } from "lucide-react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -39,6 +40,8 @@ interface Bot {
   symbol: string;
   mode: string;
   is_running: boolean;
+  armed?: boolean | number;
+  relay_only?: boolean | number;
   last_heartbeat: string | null;
   current_price: number | null;
   position: Position | null;
@@ -56,6 +59,7 @@ interface Bot {
   position_size_usd?: number;
   trade_mode?: string;
   chain_mode?: string;
+  max_chain_legs?: number;
   expired_after_minutes?: number;
   max_positions?: number;
   max_positions_with_expired?: number;
@@ -188,14 +192,14 @@ function heartbeatAge(ts: string | null): string {
 }
 
 function llmProviderBadges(status: LLMStatus) {
-  if (!status.enabled) return <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-500 text-xs">off</span>;
+  if (!status.enabled) return <span className="px-2 py-0.5 rounded-full bg-[#21262d] text-[#6e7681] text-xs">off</span>;
   const providers = status.providers ? Object.values(status.providers) : [];
   const colorFor = (state: string) => {
     if (state === "ok") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
     if (state === "degraded") return "bg-yellow-500/15 text-yellow-300 border-yellow-500/40";
     if (state === "blocked") return "bg-red-500/15 text-red-300 border-red-500/40";
     if (state === "error") return "bg-red-500/15 text-red-300 border-red-500/40";
-    return "bg-zinc-800 text-zinc-400 border-zinc-700";
+    return "bg-[#21262d] text-[#8b949e] border-[#2b3440]";
   };
   return (
     <>
@@ -209,14 +213,14 @@ function llmProviderBadges(status: LLMStatus) {
         </span>
       ))}
       {providers.length === 0 && (
-        <span className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-500 text-xs">no providers</span>
+        <span className="px-2 py-0.5 rounded-full bg-[#21262d] text-[#6e7681] text-xs">no providers</span>
       )}
       {status.last_result && status.last_result !== "idle" && (
         <span
           className={`px-2 py-0.5 rounded-full border text-xs ${
             status.last_result === "rate_limited"
               ? "bg-yellow-500/15 text-yellow-300 border-yellow-500/40"
-              : "bg-zinc-800 text-zinc-400 border-zinc-700"
+              : "bg-[#21262d] text-[#8b949e] border-[#2b3440]"
           }`}
         >
           last: {status.last_result}
@@ -226,9 +230,35 @@ function llmProviderBadges(status: LLMStatus) {
   );
 }
 
-// ── Bot Card ─────────────────────────────────────────────────────────────────
+// ── Bots Table ───────────────────────────────────────────────────────────────
 
-function BotCard({ bot, onToggle, onKill, onSaveConfig, isToggling, onDelete, trades, indicator, onOpenManual }: { bot: Bot; onToggle: () => void; onKill: () => void; onSaveConfig: (symbol: string, cfg: Record<string, unknown>) => void; isToggling: boolean; onDelete: (symbol: string) => void; trades: Trade[]; indicator?: MarketIndicator | null; onOpenManual?: (symbol: string) => void }) {
+function BotTableRow({
+  bot,
+  onToggle,
+  onArm,
+  onKill,
+  onSaveConfig,
+  isToggling,
+  isArming,
+  onDelete,
+  trades,
+  indicator,
+  onOpenManual,
+  pinned,
+}: {
+  bot: Bot;
+  onToggle: () => void;
+  onArm: () => void;
+  onKill: () => void;
+  onSaveConfig: (symbol: string, cfg: Record<string, unknown>) => void;
+  isToggling: boolean;
+  isArming: boolean;
+  onDelete: (symbol: string) => void;
+  trades: Trade[];
+  indicator?: MarketIndicator | null;
+  onOpenManual?: (symbol: string) => void;
+  pinned: boolean;
+}) {
   const [showCfg, setShowCfg] = useState(false);
   const [cfg, setCfg] = useState<Record<string, string>>({});
 
@@ -257,302 +287,474 @@ function BotCard({ bot, onToggle, onKill, onSaveConfig, isToggling, onDelete, tr
   const pos = bot.position;
   const isLong = pos?.direction === "LONG";
   const markPrice = bot.current_price ?? pos?.entry_price ?? null;
-  const notional =
-    pos && markPrice != null ? pos.remaining_qty * markPrice : null;
+  const notional = pos && markPrice != null ? pos.remaining_qty * markPrice : null;
   const margin = notional != null && bot.leverage ? notional / bot.leverage : null;
   const unrealizedPnl = pos && bot.current_price
     ? isLong
       ? (bot.current_price - pos.entry_price) * pos.remaining_qty
       : (pos.entry_price - bot.current_price) * pos.remaining_qty
     : null;
+  const hasVisiblePos = !!pos && !trades.some(
+    (t) => t.symbol === bot.symbol && t.entry_price === pos.entry_price && t.status === "rejected",
+  );
+
+  const firstCellBg = pinned ? "bg-[#12201a]" : "bg-[#161b22]";
+  const armed = Boolean(Number(bot.armed ?? 0));
 
   return (
-    <Card className="border border-zinc-800 bg-zinc-900 text-white">
-      <CardHeader className="flex flex-col gap-2 space-y-0 p-4 pb-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:p-6 sm:pb-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenManual?.(bot.symbol)}
-            className="group inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 -mx-1 text-left transition hover:bg-zinc-800"
-            title="Открыть график и ручной одноразовый вход"
-          >
-            <span className="text-lg font-bold leading-none tracking-tight group-hover:text-sky-300">{bot.symbol}</span>
-            {onOpenManual && (
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 group-hover:text-sky-300">
-                график
+    <>
+      <TableRow
+        className={`text-xs ${
+          pinned
+            ? "bg-[#12201a] hover:bg-[#162a21]"
+            : "hover:bg-[#1c2430]"
+        }`}
+      >
+        <TableCell className={`sticky left-0 z-10 border-l-2 ${pinned ? "border-l-emerald-400" : "border-l-transparent"} ${firstCellBg} py-2 pl-2 pr-3`}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenManual?.(bot.symbol)}
+              className="group inline-flex items-center gap-1 rounded px-1 py-0.5 -mx-1 text-left font-semibold text-[#e6edf3] transition hover:bg-[#21262d] hover:text-sky-300"
+              title="Открыть график и ручной одноразовый вход"
+            >
+              <span className="font-mono text-[13px] tracking-tight">{bot.symbol}</span>
+            </button>
+            {pinned && (
+              <span
+                className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                title="Активная пара закреплена сверху списка"
+              >
+                активная
               </span>
             )}
-          </button>
-          <Badge variant={bot.mode === "live" ? "destructive" : "secondary"} className="text-xs">
-            {bot.mode.toUpperCase()}
-          </Badge>
-          <Badge variant={bot.is_running ? "default" : "outline"} className="text-xs">
-            {bot.is_running ? "● RUNNING" : "○ STOPPED"}
-          </Badge>
-          {String(bot.chain_mode ?? "off") === "fee_addon_x2" && (
-            <Badge
-              variant="secondary"
-              className="text-xs bg-yellow-900/40 text-yellow-300 border-yellow-500/30"
-              title="chain_mode: fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки"
-            >
-              2x
+            <Badge variant={bot.is_running ? "default" : "outline"} className="px-1.5 py-0 text-[10px]">
+              {bot.is_running ? "● RUNNING" : "○ STOPPED"}
             </Badge>
-          )}
-          {bot.is_running && bot.stop_requested && (
-            <Badge
-              variant="destructive"
-              className="text-xs"
-              title="Мягкая остановка: новые входы запрещены. Текущая позиция доводится по логике бота (TP/SL/reverse-цепочка), поэтому после Stop количество позиций может ещё меняться. Бот выйдет, когда станет флэт."
+            <button
+              type="button"
+              onClick={onArm}
+              disabled={isArming}
+              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-50 ${
+                armed
+                  ? "border-red-500/50 bg-red-500/15 text-red-300 hover:bg-red-500/25"
+                  : "border-[#2b3440] bg-[#21262d] text-[#8b949e] hover:border-red-500/40 hover:text-red-300"
+              }`}
+              title={
+                armed
+                  ? "Бот армирован: ручные заявки исполняются. Нажмите, чтобы снять Arm"
+                  : "Бот не армирован: ручные заявки отклоняются с not_armed. Нажмите, чтобы армировать"
+              }
             >
-              ⏳ STOPPING · ждёт флэт
+              {isArming ? "…" : armed ? "● ARMED" : "○ ARM"}
+            </button>
+            <Badge variant={bot.mode === "live" ? "destructive" : "secondary"} className="px-1.5 py-0 text-[10px]">
+              {bot.mode.toUpperCase()}
             </Badge>
-          )}
+            {String(bot.chain_mode ?? "off") === "fee_addon_x2" && (
+              <Badge
+                variant="secondary"
+                className="border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-300"
+                title="chain_mode: fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки"
+              >
+                2x
+              </Badge>
+            )}
+            {bot.is_running && bot.stop_requested && (
+              <Badge
+                variant="destructive"
+                className="px-1.5 py-0 text-[10px]"
+                title="Мягкая остановка: новые входы запрещены. Текущая позиция доводится по логике бота (TP/SL/reverse-цепочка), поэтому после Stop количество позиций может ещё меняться. Бот выйдет, когда станет флэт."
+              >
+                ⏳ STOPPING
+              </Badge>
+            )}
+          </div>
           {!bot.is_running && bot.stop_reason && (
-            <Badge
-              variant="destructive"
-              className="text-xs"
+            <div
+              className="mt-1 truncate text-[10px] text-red-300"
               title={`Причина самоостановки: ${bot.stop_reason}`}
             >
               ⚠ {STOP_REASON_LABELS[bot.stop_reason] ?? bot.stop_reason}
-            </Badge>
+            </div>
           )}
-        </div>
-        <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0">
-        <Button
-          size="sm"
-          variant={bot.is_running ? "destructive" : "default"}
-          onClick={onToggle}
-          disabled={isToggling}
-          className="h-7 px-3"
-        >
-          {isToggling ? <><RefreshCw className="w-3 h-3 mr-1 animate-spin" />...</> :
-           bot.is_running ? <><Square className="w-3 h-3 mr-1" />Stop</> : <><Play className="w-3 h-3 mr-1" />Start</>}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={openCfg}
-          className="h-7 px-2 border-zinc-700 text-zinc-300 hover:bg-zinc-800"
-          title="Настройки бота"
-        >
-          <Settings className="w-3 h-3" />
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={onKill}
-          disabled={isToggling || !bot.is_running}
-          className="h-7 px-2 border-red-700 text-red-300 hover:bg-red-900/40"
-          title="Жёстко убить процесс (позиции/ордера на бирже остаются)"
-        >
-          <Zap className="w-3 h-3" />
-        </Button>
-        <button
-          onClick={() => onDelete(bot.symbol)}
-          className="p-2 rounded hover:bg-red-900/50 transition-colors text-zinc-500 hover:text-red-400"
-          title="Delete bot"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
-        </div>
-      </CardHeader>
+        </TableCell>
 
-      <CardContent className="space-y-3 p-4 pt-0 sm:p-6 sm:pt-0">
-        <div className="flex justify-between text-sm">
-          <span className="text-zinc-400">Price</span>
-<span className="font-mono font-semibold">
-             {bot.current_price != null ? `$${bot.current_price.toLocaleString()}` : "—"}
-           </span>
-        </div>
-        {indicator && !indicator.error ? (
-          <>
-            <div className="flex justify-between text-sm">
-              <span
-                className="text-zinc-400"
-                title={`ATR(14) в % от цены — волатильность символа. Режим: положение текущего ATR% в собственной истории (${indicator.atr_percentile != null ? `перцентиль ${(indicator.atr_percentile * 100).toFixed(0)}%` : "нет данных"}). Справочно, на торговлю не влияет.`}
-              >
-                ATR 14
-              </span>
-              <span className="flex items-center gap-1.5 font-mono">
-                {indicator.atr_pct != null ? `${indicator.atr_pct.toFixed(2)}%` : "—"}
-                <span className={`rounded border px-1.5 py-0.5 text-[10px] ${
-                  indicator.atr_regime === "LOW" ? "bg-sky-500/15 text-sky-300 border-sky-500/40"
-                    : indicator.atr_regime === "MID" ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
-                      : indicator.atr_regime === "HIGH" ? "bg-amber-500/15 text-amber-300 border-amber-500/40"
-                        : "bg-zinc-800 text-zinc-400 border-zinc-700"
+        <TableCell className="pr-3 text-right font-mono text-[#c9d1d9]">
+          {bot.current_price != null ? `$${bot.current_price.toLocaleString()}` : "—"}
+        </TableCell>
+
+        <TableCell className="pr-3">
+          {hasVisiblePos && pos ? (
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <Badge variant={isLong ? "default" : "destructive"} className="px-1.5 py-0 text-[10px]">
+                  {pos.direction}
+                </Badge>
+                <span className="font-mono text-[11px] text-[#8b949e]">
+                  @ {fmtPrice(pos.entry_price)}
+                </span>
+              </div>
+              {unrealizedPnl != null && (
+                <div className={`font-mono text-[11px] font-semibold ${unrealizedPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                  {unrealizedPnl >= 0 ? "+" : ""}{fmt(unrealizedPnl, 4)} USDT
+                </div>
+              )}
+            </div>
+          ) : (
+            <span className="text-[#4b5563]">—</span>
+          )}
+        </TableCell>
+
+        <TableCell className="pr-3">
+          {indicator && !indicator.error ? (
+            <div className="space-y-0.5 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#6e7681]">ATR</span>
+                <span className="font-mono text-[#c9d1d9]">
+                  {indicator.atr_pct != null ? `${indicator.atr_pct.toFixed(2)}%` : "—"}
+                </span>
+                <span className={`rounded border px-1 py-0 text-[10px] ${
+                  indicator.atr_regime === "LOW" ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                    : indicator.atr_regime === "MID" ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                      : indicator.atr_regime === "HIGH" ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                        : "border-[#2b3440] bg-[#21262d] text-[#8b949e]"
                 }`}>
                   {indicator.atr_regime ?? "—"}
                 </span>
-              </span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span
-                className="text-zinc-400"
-                title="EMA20 по close: цена выше/ниже средней и наклон за последние 10 баров. Справочно, на торговлю не влияет."
-              >
-                EMA20
-              </span>
-              <span className="flex items-center gap-1.5 font-mono">
-                <span className="text-zinc-300">{fmtPrice(indicator.ema20)}</span>
-                <span className={indicator.ema_dev_pct == null ? "text-zinc-500" : indicator.ema_dev_pct >= 0 ? "text-emerald-400" : "text-red-400"}>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#6e7681]">EMA</span>
+                <span className="font-mono text-[#c9d1d9]">{fmtPrice(indicator.ema20)}</span>
+                <span className={indicator.ema_dev_pct == null ? "text-[#6e7681]" : indicator.ema_dev_pct >= 0 ? "font-mono text-emerald-400" : "font-mono text-red-400"}>
                   {indicator.ema_dev_pct != null ? `${indicator.ema_dev_pct >= 0 ? "+" : ""}${indicator.ema_dev_pct.toFixed(2)}%` : "—"}
                 </span>
-                <span className={indicator.ema_trend === "up" ? "text-emerald-400" : indicator.ema_trend === "down" ? "text-red-400" : "text-zinc-500"}>
+                <span className={indicator.ema_trend === "up" ? "text-emerald-400" : indicator.ema_trend === "down" ? "text-red-400" : "text-[#6e7681]"}>
                   {indicator.ema_trend === "up" ? "↑" : indicator.ema_trend === "down" ? "↓" : indicator.ema_trend === "flat" ? "→" : "—"}
                 </span>
-              </span>
+              </div>
             </div>
-          </>
-        ) : (
-          <div className="flex justify-between text-sm text-zinc-600" title={indicator?.error || "Нет данных ATR/EMA20"}>
-            <span>ATR 14 / EMA20</span>
-            <span>нет данных</span>
+          ) : (
+            <span className="text-[11px] text-[#4b5563]" title={indicator?.error || "Нет данных ATR/EMA20"}>—</span>
+          )}
+        </TableCell>
+
+        <TableCell className="pr-3">
+          <div className="flex max-w-[240px] flex-wrap gap-1">
+            {[
+              `${bot.leverage}x`,
+              `Risk ${bot.risk_pct}%`,
+              `SL ${bot.sl_pct}%`,
+              `TP1 ${bot.tp1_pct}%`,
+              `TP2 ${bot.tp2_pct}%`,
+              bot.timeframe,
+            ].map((label) => (
+              <span key={label} className="rounded border border-[#2b3440] bg-[#21262d] px-1.5 py-0.5 text-[10px] text-[#8b949e]">
+                {label}
+              </span>
+            ))}
           </div>
-        )}
-        <div className="flex justify-between text-sm">
-          <span className="text-zinc-400">Heartbeat</span>
-          <span className="text-zinc-300">{heartbeatAge(bot.last_heartbeat)}</span>
-        </div>
+        </TableCell>
 
-        {bot.llm_status && (
-          <div className="flex flex-wrap gap-1 items-center text-xs">
-            <span className="text-zinc-400 mr-1">AI</span>
-            {llmProviderBadges(bot.llm_status)}
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-1 pt-1">
-          {[
-            `${bot.leverage}x`,
-            `Risk ${bot.risk_pct}%`,
-            `SL ${bot.sl_pct}%`,
-            `TP1 ${bot.tp1_pct}%`,
-            `TP2 ${bot.tp2_pct}%`,
-            bot.timeframe,
-          ].map((label) => (
-            <span key={label} className="px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 text-xs">
-              {label}
-            </span>
-          ))}
-        </div>
-
-        {pos && !trades.some(t => t.symbol === bot.symbol && t.entry_price === pos.entry_price && t.status === "rejected") ? (
-          <div className="rounded-lg bg-zinc-800 p-3 space-y-2 mt-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-zinc-400">OPEN POSITION</span>
-              <Badge variant={isLong ? "default" : "destructive"} className="text-xs">
-                {pos.direction}
-              </Badge>
-            </div>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-              <span className="text-zinc-400">Entry</span>
-              <span className="font-mono text-right">${fmt(pos.entry_price, 4)}</span>
-              <span className="text-zinc-400">Qty</span>
-              <span className="font-mono text-right">{pos.remaining_qty}</span>
-              <span className="text-zinc-400" title="Текущая стоимость остатка позиции: количество × текущая цена">Размер, $</span>
-              <span className="font-mono text-right">
-                {notional != null ? `$${fmt(notional, 2)}` : "—"}
-              </span>
-              <span className="text-zinc-400" title={`Маржа = стоимость позиции / плечо (${bot.leverage}x)`}>Маржа, $</span>
-              <span className="font-mono text-right">
-                {margin != null ? `$${fmt(margin, 3)}` : "—"}
-              </span>
-              <span className="text-zinc-400">SL</span>
-              <span className="font-mono text-right text-red-400">${fmt(pos.sl_price, 4)}</span>
-              <span className="text-zinc-400">TP1</span>
-              <span className="font-mono text-right text-green-400">${fmt(pos.tp1_price, 4)}</span>
-              <span className="text-zinc-400">TP2</span>
-              <span className="font-mono text-right text-green-400">${fmt(pos.tp2_price, 4)}</span>
-              {unrealizedPnl != null && (
-                <>
-                  <span className="text-zinc-400">Unrealized PnL</span>
-                  <span className={`font-mono text-right font-semibold ${unrealizedPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
-                    {unrealizedPnl >= 0 ? "+" : ""}{fmt(unrealizedPnl, 4)} USDT
-                  </span>
-                </>
-              )}
-            </div>
-            {pos.tp1_hit && (
-              <span className="text-xs text-yellow-400">● TP1 hit — SL at breakeven</span>
+        <TableCell className="pr-3">
+          <div className="space-y-0.5 text-[11px]">
+            <div className="text-[#8b949e]">{heartbeatAge(bot.last_heartbeat)}</div>
+            {bot.llm_status && (
+              <div className="text-[#6e7681]" title={bot.llm_status.last_error || bot.llm_status.last_result}>
+                AI: {bot.llm_status.enabled ? (bot.llm_status.last_result || "idle") : "off"}
+              </div>
             )}
           </div>
-        ) : (
-          <div className="rounded-lg bg-zinc-800 p-3 text-center text-zinc-500 text-sm mt-2">
-            No open position
-          </div>
-        )}
+        </TableCell>
 
-        {showCfg && (
-          <div className="rounded-lg bg-zinc-800 p-3 space-y-2 mt-2">
-            <div className="text-xs font-semibold text-zinc-400">CONFIG</div>
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-              {([
-                ["leverage", "Плечо"],
-                ["risk_pct", "Риск %"],
-                ["sl_pct", "SL %"],
-                ["tp1_pct", "TP1 %"],
-                ["position_size_usd", "Маржа $ (0=дефолт)"],
-              ] as [string, string][]).map(([key, label]) => (
-                <label key={key} className="flex flex-col gap-0.5">
-                  <span className="text-zinc-400">{label}</span>
-                  <input
-                    value={cfg[key] ?? ""}
-                    onChange={(e) => setCfg((c) => ({ ...c, [key]: e.target.value }))}
-                    className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 font-mono"
-                  />
-                </label>
-              ))}
-              <label className="flex flex-col gap-0.5">
-                <span className="text-zinc-400">trade_mode</span>
-                <select
-                  value={cfg.trade_mode ?? "manual"}
-                  onChange={(e) => setCfg((c) => ({ ...c, trade_mode: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5"
-                >
-                  <option value="manual">manual</option>
-                  <option value="auto">auto</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-0.5">
-                <span className="text-zinc-400">chain_mode</span>
-                <select
-                  value={cfg.chain_mode ?? "off"}
-                  onChange={(e) => setCfg((c) => ({ ...c, chain_mode: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5"
-                  title="off — обычная логика; fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки"
-                >
-                  <option value="off">off</option>
-                  <option value="fee_addon_x2">fee_addon_x2 (2×)</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-0.5">
-                <span className="text-zinc-400">max_chain_legs</span>
-                <select
-                  value={cfg.max_chain_legs ?? "4"}
-                  onChange={(e) => setCfg((c) => ({ ...c, max_chain_legs: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 font-mono text-[11px]"
-                  title="Макс. число ног в реверс-цепочке (включая исходную): 1 = без реверсов, <= 0 = без лимита"
-                >
-                  <option value="0">0 (без лимита)</option>
-                  <option value="1">1 (без реверсов)</option>
-                  <option value="2">2</option>
-                  <option value="3">3</option>
-                  <option value="4">4 (по умолчанию)</option>
-                  <option value="5">5</option>
-                  <option value="6">6</option>
-                  <option value="8">8</option>
-                  <option value="10">10</option>
-                </select>
-              </label>
-            </div>
-            <div className="flex gap-2 pt-1 items-center">
-              <Button size="sm" onClick={saveCfg} className="h-7">Save</Button>
-              <span className="text-[11px] text-zinc-500">применяется после Stop → Start</span>
-            </div>
+        <TableCell className="pr-2">
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onToggle}
+              disabled={isToggling}
+              className={`h-7 px-2 text-[11px] ${
+                bot.is_running
+                  ? "border-red-500/50 text-red-300 hover:bg-red-500/10"
+                  : "border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/10"
+              }`}
+            >
+              {isToggling ? <RefreshCw className="h-3 w-3 animate-spin" /> :
+               bot.is_running ? <><Square className="w-3 h-3 mr-1" />Stop</> : <><Play className="w-3 h-3 mr-1" />Start</>}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={openCfg}
+              className="h-7 w-7 p-0 text-[#8b949e] hover:text-[#e6edf3]"
+              title="Настройки бота"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onKill}
+              disabled={isToggling || !bot.is_running}
+              className="h-7 w-7 p-0 text-red-300/80 hover:bg-red-500/10 hover:text-red-300"
+              title="Жёстко убить процесс (позиции/ордера на бирже остаются)"
+            >
+              <Zap className="w-3.5 h-3.5" />
+            </Button>
+            <button
+              onClick={() => onDelete(bot.symbol)}
+              className="rounded-md p-2 text-[#6e7681] transition-colors hover:bg-red-500/10 hover:text-red-400"
+              title="Удалить бота"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
-        )}
-      </CardContent>
-    </Card>
+        </TableCell>
+      </TableRow>
+
+      {showCfg && (
+        <TableRow className="bg-[#10151c] hover:bg-[#10151c]">
+          <TableCell colSpan={7} className="p-3">
+            <div className="space-y-3">
+              {hasVisiblePos && pos && (
+                <div className="rounded-lg border border-[#2b3440] bg-[#161b22] p-3">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#c9d1d9]">
+                    Открытая позиция
+                    <Badge variant={isLong ? "default" : "destructive"} className="px-1.5 py-0 text-[10px]">
+                      {pos.direction}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
+                    <span className="text-[#8b949e]">Entry</span>
+                    <span className="font-mono text-right text-[#e6edf3]">${fmtPrice(pos.entry_price)}</span>
+                    <span className="text-[#8b949e]">Qty</span>
+                    <span className="font-mono text-right text-[#e6edf3]">{pos.remaining_qty}</span>
+                    <span className="text-[#8b949e]">Размер, $</span>
+                    <span className="font-mono text-right text-[#e6edf3]">{notional != null ? `$${fmt(notional, 2)}` : "—"}</span>
+                    <span className="text-[#8b949e]" title={`Маржа = стоимость позиции / плечо (${bot.leverage}x)`}>Маржа, $</span>
+                    <span className="font-mono text-right text-[#e6edf3]">{margin != null ? `$${fmt(margin, 3)}` : "—"}</span>
+                    <span className="text-[#8b949e]">SL</span>
+                    <span className="font-mono text-right text-red-400">${fmt(pos.sl_price, 4)}</span>
+                    <span className="text-[#8b949e]">TP1</span>
+                    <span className="font-mono text-right text-emerald-400">${fmt(pos.tp1_price, 4)}</span>
+                    <span className="text-[#8b949e]">TP2</span>
+                    <span className="font-mono text-right text-emerald-400">${fmt(pos.tp2_price, 4)}</span>
+                    {unrealizedPnl != null && (
+                      <>
+                        <span className="text-[#8b949e]">Unrealized PnL</span>
+                        <span className={`font-mono text-right font-semibold ${unrealizedPnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                          {unrealizedPnl >= 0 ? "+" : ""}{fmt(unrealizedPnl, 4)} USDT
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {pos.tp1_hit && (
+                    <div className="mt-2 text-xs text-amber-300">● TP1 hit — SL at breakeven</div>
+                  )}
+                </div>
+              )}
+
+              <div className="rounded-lg border border-[#2b3440] bg-[#161b22] p-3">
+                <div className="mb-2 text-xs font-semibold text-[#c9d1d9]">Настройки бота</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs sm:grid-cols-4 lg:grid-cols-5">
+                  {([
+                    ["leverage", "Плечо"],
+                    ["risk_pct", "Риск %"],
+                    ["sl_pct", "SL %"],
+                    ["tp1_pct", "TP1 %"],
+                    ["position_size_usd", "Маржа $ (0=дефолт)"],
+                  ] as [string, string][]).map(([key, label]) => (
+                    <label key={key} className="flex flex-col gap-0.5">
+                      <span className="text-[#8b949e]">{label}</span>
+                      <input
+                        value={cfg[key] ?? ""}
+                        onChange={(e) => setCfg((c) => ({ ...c, [key]: e.target.value }))}
+                        className="rounded border border-[#2b3440] bg-[#0d1117] px-1.5 py-1 font-mono text-[#e6edf3] focus:border-[#3b4656] focus:outline-none"
+                      />
+                    </label>
+                  ))}
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[#8b949e]">trade_mode</span>
+                    <select
+                      value={cfg.trade_mode ?? "manual"}
+                      onChange={(e) => setCfg((c) => ({ ...c, trade_mode: e.target.value }))}
+                      className="rounded border border-[#2b3440] bg-[#0d1117] px-1.5 py-1 text-[#e6edf3] focus:border-[#3b4656] focus:outline-none"
+                    >
+                      <option value="manual">manual</option>
+                      <option value="auto">auto</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[#8b949e]">chain_mode</span>
+                    <select
+                      value={cfg.chain_mode ?? "off"}
+                      onChange={(e) => setCfg((c) => ({ ...c, chain_mode: e.target.value }))}
+                      className="rounded border border-[#2b3440] bg-[#0d1117] px-1.5 py-1 text-[#e6edf3] focus:border-[#3b4656] focus:outline-none"
+                      title="off — обычная логика; fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки"
+                    >
+                      <option value="off">off</option>
+                      <option value="fee_addon_x2">fee_addon_x2 (2×)</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[#8b949e]">max_chain_legs</span>
+                    <select
+                      value={cfg.max_chain_legs ?? "4"}
+                      onChange={(e) => setCfg((c) => ({ ...c, max_chain_legs: e.target.value }))}
+                      className="rounded border border-[#2b3440] bg-[#0d1117] px-1.5 py-1 font-mono text-[11px] text-[#e6edf3] focus:border-[#3b4656] focus:outline-none"
+                      title="Макс. число ног в реверс-цепочке (включая исходную): 1 = без реверсов, <= 0 = без лимита"
+                    >
+                      <option value="0">0 (без лимита)</option>
+                      <option value="1">1 (без реверсов)</option>
+                      <option value="2">2</option>
+                      <option value="3">3</option>
+                      <option value="4">4 (по умолчанию)</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                      <option value="8">8</option>
+                      <option value="10">10</option>
+                    </select>
+                  </label>
+                </div>
+                {bot.llm_status && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1 text-xs">
+                    <span className="mr-1 text-[#8b949e]">AI</span>
+                    {llmProviderBadges(bot.llm_status)}
+                  </div>
+                )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button size="sm" onClick={saveCfg} className="h-7">Save</Button>
+                  <span className="text-[11px] text-[#6e7681]">применяется после Stop → Start</span>
+                </div>
+              </div>
+            </div>
+          </TableCell>
+        </TableRow>
+      )}
+    </>
+  );
+}
+
+function BotsTable({
+  bots,
+  indicators,
+  trades,
+  toggling,
+  arming,
+  onToggle,
+  onArm,
+  onKill,
+  onSaveConfig,
+  onDelete,
+  onOpenManual,
+}: {
+  bots: Bot[];
+  indicators: Record<string, MarketIndicator>;
+  trades: Trade[];
+  toggling: string | null;
+  arming: string | null;
+  onToggle: (bot: Bot) => void;
+  onArm: (bot: Bot) => void;
+  onKill: (bot: Bot) => void;
+  onSaveConfig: (symbol: string, cfg: Record<string, unknown>) => void;
+  onDelete: (symbol: string) => void;
+  onOpenManual: (symbol: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const normalized = query.trim().toLowerCase();
+
+  const filtered = useMemo(() => {
+    const list = bots.filter((b) => !normalized || b.symbol.toLowerCase().includes(normalized));
+    const rank = (b: Bot) => (b.position ? 2 : b.is_running ? 1 : 0);
+    return [...list].sort((a, b) => {
+      const d = rank(b) - rank(a);
+      if (d !== 0) return d;
+      return a.symbol.localeCompare(b.symbol);
+    });
+  }, [bots, normalized]);
+
+  const activeCount = filtered.filter((b) => b.position || b.is_running).length;
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <Activity className="w-5 h-5 text-[#8b949e]" />
+          Пары
+          <span className="rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-0.5 font-mono text-xs font-normal text-[#8b949e]">
+            {bots.length}
+          </span>
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6e7681]" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Поиск пары..."
+              className="w-full rounded-lg border border-[#2b3440] bg-[#161b22] py-1.5 pl-8 pr-2.5 text-xs text-[#e6edf3] placeholder:text-[#6e7681] focus:border-[#3b4656] focus:outline-none focus:ring-1 focus:ring-[#3b4656] sm:w-56"
+            />
+          </div>
+          <span className="text-[11px] text-[#6e7681]">
+            Показано {filtered.length} из {bots.length}
+            {activeCount > 0 ? " · активная закреплена сверху" : ""}
+          </span>
+        </div>
+      </div>
+
+      {bots.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center text-[#6e7681]">
+            No bots configured. Add bots to the database to get started.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-[#2b3440] bg-[#161b22]">
+          <Table className="min-w-[1040px] text-xs">
+            <TableHeader className="sticky top-0 z-20 bg-[#161b22]">
+              <TableRow className="border-[#2b3440] hover:bg-transparent">
+                <TableHead className="sticky left-0 z-20 bg-[#161b22] pl-2">Пара</TableHead>
+                <TableHead className="pr-3 text-right">Цена</TableHead>
+                <TableHead className="pr-3">Позиция / PnL</TableHead>
+                <TableHead className="pr-3">Индикаторы</TableHead>
+                <TableHead className="pr-3">Параметры</TableHead>
+                <TableHead className="pr-3">Статус</TableHead>
+                <TableHead className="pr-2 text-right">Действия</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-[#6e7681]">
+                    Ничего не найдено
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filtered.map((bot) => (
+                  <BotTableRow
+                    key={bot.symbol}
+                    bot={bot}
+                    pinned={!!bot.position || bot.is_running}
+                    onToggle={() => onToggle(bot)}
+                    onArm={() => onArm(bot)}
+                    onKill={() => onKill(bot)}
+                    onSaveConfig={onSaveConfig}
+                    isToggling={toggling === bot.symbol}
+                    isArming={arming === bot.symbol}
+                    onDelete={onDelete}
+                    trades={trades}
+                    indicator={indicators[bot.symbol] ?? null}
+                    onOpenManual={onOpenManual}
+                  />
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -566,18 +768,18 @@ function StatsRow({ stats, account }: { stats: Stats[]; account: AccountSnapshot
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4 xl:grid-cols-8">
       {[
-        { icon: <DollarSign className="w-4 h-4" />, label: "Total PnL", value: `${totalPnl >= 0 ? "+" : ""}${fmt(totalPnl, 2)} USDT`, color: totalPnl >= 0 ? "text-green-400" : "text-red-400" },
-        { icon: <Wallet className="w-4 h-4" />, label: "Баланс (биржа)", value: account.wallet > 0 ? `$${fmt(account.wallet, 2)}` : "—", color: "text-white" },
-        { icon: <Coins className="w-4 h-4" />, label: "Маржа всего", value: account.margin > 0 ? `$${fmt(account.margin, 3)}` : "—", color: "text-white" },
-        { icon: <TrendingUp className="w-4 h-4" />, label: "Открытый PnL", value: `${account.upnl >= 0 ? "+" : ""}${fmt(account.upnl, 3)} USDT`, color: account.upnl >= 0 ? "text-green-400" : "text-red-400" },
-        { icon: <Layers className="w-4 h-4" />, label: "Открытые сделки", value: String(account.open_trades), color: "text-white" },
-        { icon: <BarChart2 className="w-4 h-4" />, label: "Total Trades", value: String(totalTrades), color: "text-white" },
-        { icon: <TrendingUp className="w-4 h-4" />, label: "Win Rate", value: totalTrades ? `${((totalWins / totalTrades) * 100).toFixed(1)}%` : "—", color: "text-white" },
-        { icon: <Activity className="w-4 h-4" />, label: "Symbols", value: String(stats.length), color: "text-white" },
+        { icon: <Wallet className="w-4 h-4" />, label: "Баланс (биржа)", value: account.wallet > 0 ? `$${fmt(account.wallet, 2)}` : "—", color: "text-[#e6edf3]" },
+        { icon: <DollarSign className="w-4 h-4" />, label: "Total PnL", value: `${totalPnl >= 0 ? "+" : ""}${fmt(totalPnl, 2)} USDT`, color: totalPnl >= 0 ? "text-emerald-400" : "text-red-400" },
+        { icon: <TrendingUp className="w-4 h-4" />, label: "Открытый PnL", value: `${account.upnl >= 0 ? "+" : ""}${fmt(account.upnl, 3)} USDT`, color: account.upnl >= 0 ? "text-emerald-400" : "text-red-400" },
+        { icon: <Layers className="w-4 h-4" />, label: "Открытые позиции", value: String(account.open_trades), color: account.open_trades > 0 ? "text-emerald-300" : "text-[#e6edf3]" },
+        { icon: <Coins className="w-4 h-4" />, label: "Маржа всего", value: account.margin > 0 ? `$${fmt(account.margin, 3)}` : "—", color: "text-[#e6edf3]" },
+        { icon: <BarChart2 className="w-4 h-4" />, label: "Total Trades", value: String(totalTrades), color: "text-[#e6edf3]" },
+        { icon: <TrendingUp className="w-4 h-4" />, label: "Win Rate", value: totalTrades ? `${((totalWins / totalTrades) * 100).toFixed(1)}%` : "—", color: "text-[#e6edf3]" },
+        { icon: <Activity className="w-4 h-4" />, label: "Symbols", value: String(stats.length), color: "text-[#e6edf3]" },
       ].map(({ icon, label, value, color }) => (
-        <Card key={label} className="border border-zinc-800 bg-zinc-900">
-          <CardContent className="pt-4 pb-3">
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400 mb-1">
+        <Card key={label}>
+          <CardContent className="px-4 pt-4 pb-3">
+            <div className="flex items-center gap-1.5 text-xs text-[#8b949e] mb-1">
               {icon}<span className="truncate">{label}</span>
             </div>
             <div className={`font-mono text-lg font-bold sm:text-2xl ${color}`}>{value}</div>
@@ -606,20 +808,20 @@ function PnlChart({ trades }: { trades: Trade[] }) {
   });
 
   if (!data.length) return (
-    <div className="flex items-center justify-center h-48 text-zinc-500">No closed trades yet</div>
+    <div className="flex items-center justify-center h-48 text-[#6e7681]">No closed trades yet</div>
   );
 
   return (
     <ResponsiveContainer width="100%" height={220}>
       <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-        <XAxis dataKey="time" tick={{ fill: "#71717a", fontSize: 10 }} />
-        <YAxis tick={{ fill: "#71717a", fontSize: 10 }} width={60} />
+        <CartesianGrid strokeDasharray="3 3" stroke="#2b3440" />
+        <XAxis dataKey="time" tick={{ fill: "#6e7681", fontSize: 10 }} />
+        <YAxis tick={{ fill: "#6e7681", fontSize: 10 }} width={60} />
         <Tooltip
-          contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", color: "#fff" }}
+          contentStyle={{ background: "#161b22", border: "1px solid #2b3440", color: "#e6edf3" }}
           formatter={(v: number) => [`${v >= 0 ? "+" : ""}${v.toFixed(4)} USDT`]}
         />
-        <ReferenceLine y={0} stroke="#52525b" />
+        <ReferenceLine y={0} stroke="#2b3440" />
         <Line type="monotone" dataKey="pnl" stroke="#22c55e" dot={false} strokeWidth={2} />
       </LineChart>
     </ResponsiveContainer>
@@ -776,15 +978,15 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#2b3440] bg-[#161b22] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[#2b3440] px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">
+            <h3 className="text-base font-semibold text-[#e6edf3]">
               {isReduce ? "Уменьшить объём" : "Добавить объём"} · {trade.symbol}
             </h3>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-[#6e7681]">
               {trade.direction} · текущий вход ${fmtPrice(trade.entry_price)} · объём {trade.qty}
             </p>
           </div>
@@ -794,23 +996,23 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
         <div className="space-y-4 p-5">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <label className="text-xs text-zinc-400">Режим:</label>
-              <div className="inline-flex items-center border border-zinc-700 rounded-md bg-zinc-950">
+              <label className="text-xs text-[#8b949e]">Режим:</label>
+              <div className="inline-flex items-center border border-[#2b3440] rounded-md bg-[#0d1117]">
                 <button
                   onClick={() => { setMode("add"); resetCalc(); }}
-                  className={`px-3 py-1 text-xs text-zinc-300 transition-colors ${
-                    isReduce ? "text-zinc-500 bg-zinc-900" : "bg-emerald-900/20 text-emerald-300"
+                  className={`px-3 py-1 text-xs text-[#c9d1d9] transition-colors ${
+                    isReduce ? "text-[#6e7681] bg-[#161b22]" : "bg-emerald-900/20 text-emerald-300"
                   }`}
                 >Добавить</button>
                 <button
                   onClick={() => { setMode("reduce"); resetCalc(); }}
-                  className={`px-3 py-1 text-xs text-zinc-300 transition-colors ${
-                    isReduce ? "bg-emerald-900/20 text-emerald-300" : "text-zinc-500 bg-zinc-900"
+                  className={`px-3 py-1 text-xs text-[#c9d1d9] transition-colors ${
+                    isReduce ? "bg-emerald-900/20 text-emerald-300" : "text-[#6e7681] bg-[#161b22]"
                   }`}
                 >Уменьшить</button>
               </div>
             </div>
-            <label className="text-xs text-zinc-400">
+            <label className="text-xs text-[#8b949e]">
               Сумма {isReduce ? "убавления" : "добавки"}, USDT (это размер позиции, не маржа)
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -821,14 +1023,14 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
                 placeholder={isReduce ? "например 10" : "например 5"}
                 value={amount}
                 onChange={(e) => { setAmount(e.target.value); resetCalc(); }}
-                className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-sky-500 focus:outline-none sm:w-48"
+                className="rounded-md border border-[#2b3440] bg-[#0d1117] px-3 py-2 text-sm text-[#e6edf3] focus:border-sky-500 focus:outline-none sm:w-48"
               />
               <Button size="sm" onClick={() => void handlePreview()} disabled={!amountValid || busy !== null}>
                 {busy === "preview" ? <RefreshCw className="w-4 h-4 mr-1.5 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-1.5" />}
                 Пересчитать
               </Button>
             </div>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#6e7681]">
               Сначала «Пересчитать» — увидите новые SL/TP и расстояние до цены. Кнопка отправки появится только после расчёта.
               {isReduce && " Остаток позиции должен остаться больше 0."}
             </p>
@@ -844,10 +1046,10 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
           )}
 
           {before && plan && (
-            <div className="overflow-x-auto rounded-lg border border-zinc-800">
+            <div className="overflow-x-auto rounded-lg border border-[#2b3440]">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-zinc-800 text-xs text-zinc-500">
+                  <tr className="border-b border-[#2b3440] text-xs text-[#6e7681]">
                     <th className="px-3 py-2 text-left">Параметр</th>
                     <th className="px-3 py-2 text-right">Сейчас</th>
                     <th className="px-3 py-2 text-right">{afterLabel}</th>
@@ -855,9 +1057,9 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
                 </thead>
                 <tbody>
                   {rows.map(([label, a, b]) => (
-                    <tr key={label} className="border-b border-zinc-800/50">
-                      <td className="px-3 py-1.5 text-xs text-zinc-400">{label}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-xs text-zinc-400">{a}</td>
+                    <tr key={label} className="border-b border-[#2b3440]/50">
+                      <td className="px-3 py-1.5 text-xs text-[#8b949e]">{label}</td>
+                      <td className="px-3 py-1.5 text-right font-mono text-xs text-[#8b949e]">{a}</td>
                       <td className="px-3 py-1.5 text-right font-mono text-xs text-sky-300">{b}</td>
                     </tr>
                   ))}
@@ -879,10 +1081,10 @@ function ScaleVolumeModal({ trade, bots, onClose }: { trade: Trade; bots: Bot[];
 
           {preview && !done && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-zinc-500">
+              <div className="text-xs text-[#6e7681]">
                 {isReduce
                   ? `Освободится маржи ≈ ${fmt(plan?.margin_usd ?? 0, 2)} · нотионал после ≈ ${fmt(plan?.new_notional_usd, 2)}`
-                  : `Нужно маржи ≈ <span className="font-mono text-zinc-300">${fmt(plan?.margin_usd, 2)}</span> · нотионал после ≈ <span className="font-mono text-zinc-300">${fmt(plan?.new_notional_usd, 2)}</span>`}
+                  : `Нужно маржи ≈ <span className="font-mono text-[#c9d1d9]">${fmt(plan?.margin_usd, 2)}</span> · нотионал после ≈ <span className="font-mono text-[#c9d1d9]">${fmt(plan?.new_notional_usd, 2)}</span>`}
               </div>
               <Button
                 size="sm"
@@ -928,7 +1130,7 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-2 px-1 text-[11px] text-zinc-500">
+      <div className="flex flex-wrap items-center gap-x-2 px-1 text-[11px] text-[#6e7681]">
         <span>{trades.length} trades</span>
         <span>·</span>
         <span>
@@ -955,18 +1157,18 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
         <span>·</span>
         <span>SL {slCount}</span>
       </div>
-      <div className="overflow-auto rounded-lg border border-zinc-800">
+      <div className="overflow-auto rounded-lg border border-[#2b3440]">
         <Table className="min-w-[1450px]">
           <TableHeader>
-            <TableRow className="border-zinc-800 hover:bg-transparent">
+            <TableRow className="border-[#2b3440] hover:bg-transparent">
               {["Symbol", "Dir", "Entry", "Exit", "Qty", "Size $", "SL", "TP1", "TP2", "Gross", "Fees", "Net", "Leg", "Cycle", "Legs", "Reason", "Mode", "Тип", "Open (Киев)", "Close (Киев)", "Действие"].map((h) => (
-                <TableHead key={h} className="text-zinc-400 text-xs" title={h === "Size $" ? "Стоимость позиции: количество × цена входа" : h === "Тип" ? "Ручной ордер (preset=manual) или автоматический сигнал" : undefined}>{h}</TableHead>
+                <TableHead key={h} className="text-[#8b949e] text-xs" title={h === "Size $" ? "Стоимость позиции: количество × цена входа" : h === "Тип" ? "Ручной ордер (preset=manual) или автоматический сигнал" : undefined}>{h}</TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {trades.length === 0 && (
-              <TableRow><TableCell colSpan={21} className="text-center text-zinc-500 py-8">No trades</TableCell></TableRow>
+              <TableRow><TableCell colSpan={21} className="text-center text-[#6e7681] py-8">No trades</TableCell></TableRow>
             )}
             {trades.map((t) => {
               const gross = grossPnl(t);
@@ -977,12 +1179,12 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
               const legPnl = t.leg_pnl ?? ((t.chain_depth ?? 1) <= 1 ? t.pnl : null);
               const cyclePnl = t.cycle_pnl ?? t.pnl;
               return (
-              <TableRow key={t.id} className="border-zinc-800 hover:bg-zinc-800/50">
+              <TableRow key={t.id} className="border-[#2b3440] hover:bg-[#21262d]/50">
                 <TableCell className="font-semibold text-sm">
                   <button
                     type="button"
                     onClick={() => onOpenManual?.(t.symbol)}
-                    className="rounded px-1 py-0.5 -mx-1 text-left transition hover:bg-zinc-700 hover:text-sky-300"
+                    className="rounded px-1 py-0.5 -mx-1 text-left transition hover:bg-[#2b3440] hover:text-sky-300"
                     title="Открыть график и ручной одноразовый вход"
                   >
                     {t.symbol}
@@ -996,48 +1198,48 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
                 <TableCell className="font-mono text-sm">${fmt(t.entry_price, 4)}</TableCell>
                 <TableCell className="font-mono text-sm">{t.exit_price ? `$${fmt(t.exit_price, 4)}` : "—"}</TableCell>
                 <TableCell className="font-mono text-sm">{t.qty}</TableCell>
-                <TableCell className="font-mono text-sm text-zinc-300" title="количество × цена входа">
+                <TableCell className="font-mono text-sm text-[#c9d1d9]" title="количество × цена входа">
                   {t.qty != null && t.entry_price != null ? `$${fmt(t.qty * t.entry_price, 2)}` : "—"}
                 </TableCell>
-                <TableCell className={`font-mono text-sm ${t.sl_price != null ? "text-red-400" : "text-zinc-600"}`} title="Стоп-лосс (SL)">
+                <TableCell className={`font-mono text-sm ${t.sl_price != null ? "text-red-400" : "text-[#6e7681]"}`} title="Стоп-лосс (SL)">
                   {t.sl_price != null ? fmtPrice(t.sl_price) : "—"}
                 </TableCell>
-                <TableCell className={`font-mono text-sm ${t.tp1_price != null ? "text-green-400" : "text-zinc-600"}`} title="Тейк-профит 1 (TP1)">
+                <TableCell className={`font-mono text-sm ${t.tp1_price != null ? "text-green-400" : "text-[#6e7681]"}`} title="Тейк-профит 1 (TP1)">
                   {t.tp1_price != null ? fmtPrice(t.tp1_price) : "—"}
                 </TableCell>
-                <TableCell className={`font-mono text-sm ${t.tp2_price != null ? "text-green-400" : "text-zinc-600"}`} title="Тейк-профит 2 (TP2)">
+                <TableCell className={`font-mono text-sm ${t.tp2_price != null ? "text-green-400" : "text-[#6e7681]"}`} title="Тейк-профит 2 (TP2)">
                   {t.tp2_price != null ? fmtPrice(t.tp2_price) : "—"}
                 </TableCell>
-                <TableCell className={`font-mono text-sm font-semibold ${gross == null ? "" : grossBe ? "text-zinc-400" : gross >= 0 ? "text-green-400" : "text-red-400"}`}>
+                <TableCell className={`font-mono text-sm font-semibold ${gross == null ? "" : grossBe ? "text-[#8b949e]" : gross >= 0 ? "text-green-400" : "text-red-400"}`}>
                   {gross == null ? "—" : (
                     <>
                       {gross >= 0 ? "+" : ""}{fmt(gross, 4)}
                       {grossBe && (
-                        <span className="ml-1 text-[10px] font-normal text-zinc-500" title="price PnL ≈ 0 (break-even)">≈0</span>
+                        <span className="ml-1 text-[10px] font-normal text-[#6e7681]" title="price PnL ≈ 0 (break-even)">≈0</span>
                       )}
                     </>
                   )}
                 </TableCell>
-                <TableCell className="font-mono text-sm text-zinc-400">
+                <TableCell className="font-mono text-sm text-[#8b949e]">
                   {t.commission == null ? "—" : fmt(t.commission, 6)}
                 </TableCell>
-                <TableCell className={`font-mono text-sm font-semibold ${t.pnl == null ? "" : isBreakEven(t) ? "text-zinc-400" : t.pnl >= 0 ? "text-green-400" : "text-red-400"}`} title="net = gross − fees">
+                <TableCell className={`font-mono text-sm font-semibold ${t.pnl == null ? "" : isBreakEven(t) ? "text-[#8b949e]" : t.pnl >= 0 ? "text-green-400" : "text-red-400"}`} title="net = gross − fees">
                   {t.pnl == null ? "—" : (
                     <>
                       {t.pnl >= 0 ? "+" : ""}{fmt(t.pnl, 4)}
                       {isBreakEven(t) && (
-                        <span className="ml-1 text-[10px] font-normal text-zinc-500" title="net PnL within commissions (break-even)">≈0</span>
+                        <span className="ml-1 text-[10px] font-normal text-[#6e7681]" title="net PnL within commissions (break-even)">≈0</span>
                       )}
                     </>
                   )}
                 </TableCell>
-                <TableCell className={`font-mono text-sm ${legPnl == null ? "text-zinc-600" : legPnl >= 0 ? "text-green-400" : "text-red-400"}`} title="PnL последней ноги цикла: у открытой ноги — текущий плавающий, у закрытой — реализованный">
+                <TableCell className={`font-mono text-sm ${legPnl == null ? "text-[#6e7681]" : legPnl >= 0 ? "text-green-400" : "text-red-400"}`} title="PnL последней ноги цикла: у открытой ноги — текущий плавающий, у закрытой — реализованный">
                   {legPnl == null ? "—" : `${legPnl >= 0 ? "+" : ""}${fmt(legPnl, 4)}`}
                 </TableCell>
-                <TableCell className={`font-mono text-sm ${cyclePnl == null ? "text-zinc-600" : cyclePnl >= 0 ? "text-green-400" : "text-red-400"}`} title="Итог цикла на текущий момент: реализованные ноги + текущий PnL живой позиции. По этой цифре решаем, закрывать ли зависшую позицию вручную.">
+                <TableCell className={`font-mono text-sm ${cyclePnl == null ? "text-[#6e7681]" : cyclePnl >= 0 ? "text-green-400" : "text-red-400"}`} title="Итог цикла на текущий момент: реализованные ноги + текущий PnL живой позиции. По этой цифре решаем, закрывать ли зависшую позицию вручную.">
                   {cyclePnl == null ? "—" : `${cyclePnl >= 0 ? "+" : ""}${fmt(cyclePnl, 4)}`}
                 </TableCell>
-                <TableCell className="text-zinc-400 text-xs" title="Число ног в цикле">
+                <TableCell className="text-[#8b949e] text-xs" title="Число ног в цикле">
                   {t.chain_depth == null ? "—" : t.chain_depth}
                 </TableCell>
                 <TableCell>
@@ -1067,7 +1269,7 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
                       })()}
                       {t.cycle_close_reason && (
                         <span
-                          className="text-[10px] text-zinc-500 font-mono"
+                          className="text-[10px] text-[#6e7681] font-mono"
                           title="Причина завершения reverse-цикла (почему не пошли на следующий круг)"
                         >
                           {t.cycle_close_reason}
@@ -1091,11 +1293,11 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
                       Ручной ордер
                     </Badge>
                   ) : (
-                    <span className="text-xs text-zinc-500">{t.preset || "—"}</span>
+                    <span className="text-xs text-[#6e7681]">{t.preset || "—"}</span>
                   )}
                 </TableCell>
-                <TableCell className="text-zinc-400 text-xs">{fmtTime(t.entry_time)}</TableCell>
-                <TableCell className="text-zinc-400 text-xs">{fmtTime(t.exit_time)}</TableCell>
+                <TableCell className="text-[#8b949e] text-xs">{fmtTime(t.entry_time)}</TableCell>
+                <TableCell className="text-[#8b949e] text-xs">{fmtTime(t.exit_time)}</TableCell>
                 <TableCell>
                   {t.is_open && t.mode === "live" ? (
                     <Button
@@ -1108,7 +1310,7 @@ function TradesTable({ trades, bots, onOpenManual }: { trades: Trade[]; bots: Bo
                       Объём
                     </Button>
                   ) : (
-                    <span className="text-xs text-zinc-600">—</span>
+                    <span className="text-xs text-[#6e7681]">—</span>
                   )}
                 </TableCell>
               </TableRow>
@@ -1156,15 +1358,15 @@ function countReverses(rows: Trade[]): Record<string, number[]> {
 
 function StatsTable({ stats, reversals }: { stats: Stats[]; reversals: Record<string, number[]> }) {
   return (
-    <div className="overflow-auto rounded-lg border border-zinc-800">
+    <div className="overflow-auto rounded-lg border border-[#2b3440]">
       <Table className="min-w-[900px]">
         <TableHeader>
-          <TableRow className="border-zinc-800 hover:bg-transparent">
+          <TableRow className="border-[#2b3440] hover:bg-transparent">
             {["Symbol", "Trades", "Wins", "Losses", "Win Rate", "Total PnL", "Avg Win", "Avg Loss",
               ...Array.from({ length: REVERSE_COLUMNS }, (_, i) => `R${i + 1}`)].map((h) => (
               <TableHead
                 key={h}
-                className={`${h.startsWith("R") ? "text-amber-400/90" : "text-zinc-400"} text-xs`}
+                className={`${h.startsWith("R") ? "text-amber-400/90" : "text-[#8b949e]"} text-xs`}
                 title={h.startsWith("R")
                   ? `Сколько раз в этом символе случался ${h.slice(1)}-й реверс (цикл дошёл до ${Number(h.slice(1)) + 1} ног)`
                   : undefined}
@@ -1178,7 +1380,7 @@ function StatsTable({ stats, reversals }: { stats: Stats[]; reversals: Record<st
           {stats.map((s) => {
             const r = reversals[s.symbol];
             return (
-            <TableRow key={s.symbol} className="border-zinc-800 hover:bg-zinc-800/50">
+            <TableRow key={s.symbol} className="border-[#2b3440] hover:bg-[#21262d]/50">
               <TableCell className="font-bold">{s.symbol}</TableCell>
               <TableCell>{s.total}</TableCell>
               <TableCell className="text-green-400">{s.wins}</TableCell>
@@ -1190,7 +1392,7 @@ function StatsTable({ stats, reversals }: { stats: Stats[]; reversals: Record<st
               <TableCell className="font-mono text-green-400">+{fmt(s.avg_win, 4)}</TableCell>
               <TableCell className="font-mono text-red-400">{fmt(s.avg_loss, 4)}</TableCell>
               {Array.from({ length: REVERSE_COLUMNS }, (_, i) => (
-                <TableCell key={i} className="font-mono text-zinc-300">{r ? r[i] : 0}</TableCell>
+                <TableCell key={i} className="font-mono text-[#c9d1d9]">{r ? r[i] : 0}</TableCell>
               ))}
             </TableRow>
             );
@@ -1242,6 +1444,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [notice, setNotice] = useState<string | null>(null);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
   // Фильтр по торговой паре
   const [selectedSymbol, setSelectedSymbol] = useState<string>("all");
   const [selectedReason, setSelectedReason] = useState<string>("all");
@@ -1428,6 +1631,7 @@ export default function Dashboard() {
   const [syncing, setSyncing] = useState(false);
   const [apiUp, setApiUp] = useState(true);
   const [toggling, setToggling] = useState<string | null>(null);
+  const [arming, setArming] = useState<string | null>(null);
 
   // Массовое задание маржи (position_size_pct) доступно и в testnet, и в live;
   // персональная настройка каждого бота остаётся во вкладке LIVE.
@@ -1462,6 +1666,24 @@ export default function Dashboard() {
     healthz().then(setApiUp);
     const id = setInterval(() => healthz().then(setApiUp), 5000);
     return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadLic = async () => {
+      try {
+        const s = await fetchLicenseStatus();
+        if (!cancelled) setLicense(s);
+      } catch {
+        // API недоступен — панель лицензии появится после восстановления связи.
+      }
+    };
+    void loadLic();
+    const id = window.setInterval(loadLic, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, []);
 
   const handleSync = async () => {
@@ -1509,6 +1731,23 @@ export default function Dashboard() {
     }
     // Полные данные (heartbeat, позиция, ошибки бота) подтягиваем в фоне.
     await new Promise(r => setTimeout(r, 700));
+    void load();
+  };
+
+  const handleArm = async (bot: Bot) => {
+    if (arming) return;
+    const armed = Boolean(Number(bot.armed ?? 0));
+    setArming(bot.symbol);
+    setNotice(null);
+    try {
+      if (armed) await disarmBot(bot.symbol);
+      else await armBot(bot.symbol);
+      setBots(prev => prev.map(b => b.symbol === bot.symbol ? { ...b, armed: !armed } : b));
+    } catch (e) {
+      setNotice(`${bot.symbol}: ${String(e)}`);
+    } finally {
+      setArming(null);
+    }
     void load();
   };
 
@@ -1861,120 +2100,51 @@ export default function Dashboard() {
 
 
   return (
-    <div className={IS_LIVE
-      ? "min-h-screen overflow-x-hidden bg-red-950 text-red-50 p-3 sm:p-4 md:p-6"
-      : "min-h-screen overflow-x-hidden bg-zinc-950 text-white p-3 sm:p-4 md:p-6"}>
-      {/* Постоянное предупреждение о рисках */}
-      <div className={`mb-4 rounded-lg border p-3 ${IS_LIVE ? "border-red-700 bg-red-900/40 text-red-100" : "border-zinc-700 bg-zinc-800 text-zinc-100"}`}>
-        <div className="flex items-start gap-2">
-          <AlertTriangle className="w-5 h-5 mt-0.5 flex-shrink-0" />
-          <div className="text-xs sm:text-sm leading-relaxed">
-            <span className="font-semibold">Важно / риск:</span> не является инвестиционной рекомендацией.
-            Фьючерсы с плечом — высокорисковый инструмент; можно потерять весь депозит, прибыль не гарантируется.
-            Используйте только средства, потерю которых можете себе позволить. Авторы не несут ответственности за убытки.
-          </div>
+    <div className="min-h-screen overflow-x-hidden bg-[#0d1117] text-[#e6edf3]">
+      {IS_LIVE && (
+        <div className="sticky top-0 z-50 flex items-center justify-center gap-2 border-b border-red-400/50 bg-[#b42318] px-3 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-white shadow-lg">
+          <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+          LIVE REAL MONEY · реальные деньги · Binance Futures
         </div>
-      </div>
-
-      {/* Ручные ордера: все заявки ручного входа (включая лимитные),
-          с кнопкой удаления. Лимитные дополнительно удаляются автоматически
-          по правилам (цена/время). */}
-      <div className="mb-5 overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900/80 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
-          <div className="text-sm font-semibold text-white">Ручные ордера</div>
-          <span className="text-[11px] text-zinc-400">
-            Лимитные ордера можно удалить здесь; они также удаляются автоматически (по цене или времени).
-          </span>
-        </div>
-        <div className="max-h-72 overflow-auto">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-zinc-900">
-              <tr>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">ID</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Символ</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Side</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Тип</th>
-                <th className="px-3 py-2 text-right text-xs text-zinc-500">Лимит</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Отмена</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Статус</th>
-                <th className="px-3 py-2 text-left text-xs text-zinc-500">Примечание</th>
-                <th className="px-3 py-2 text-right text-xs text-zinc-500">Действие</th>
-              </tr>
-            </thead>
-            <tbody>
-              {manualOrders.map((o) => (
-                <tr
-                  key={o.id}
-                  onClick={() => { setManualSymbol(o.symbol); setManualDialogPrefill(o); }}
-                  className="cursor-pointer border-b border-zinc-800/50"
-                  title="Открыть диалог ручного входа для символа"
-                >
-                  <td className="px-3 py-2 font-mono text-xs text-zinc-400">{o.id}</td>
-                  <td className="px-3 py-2 text-xs text-zinc-300">{o.symbol}</td>
-                  <td className="px-3 py-2 text-xs text-zinc-300">{o.side}</td>
-                  <td className="px-3 py-2 text-xs text-zinc-300">{o.order_type === "limit" ? "limit" : "market"}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs text-zinc-300">{o.order_type === "limit" && o.limit_price != null ? fmt(o.limit_price) : "—"}</td>
-                  <td className="px-3 py-2 text-xs text-zinc-300">{manualOrderCancelCell(o)}</td>
-                  <td className="px-3 py-2 text-xs text-zinc-300">
-                    {o.status === "pending" ? "Ожидание" : o.status === "claimed" ? "Выполняется" : o.status === "done" ? "Готово" : o.status === "failed" ? "Не выполнен" : "Отменён"}
-                  </td>
-                  <td className="px-3 py-2 text-xs text-zinc-400">{o.note ?? "—"}</td>
-                  <td className="px-3 py-2 text-right">
-                    {(o.status === "pending" || o.status === "claimed") && (
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); void cancelManualOrderById(o.id); }}
-                        className="rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 transition hover:bg-zinc-800"
-                      >
-                        Отменить
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {manualOrders.length === 0 && (
-                <tr><td colSpan={9} className="px-3 py-4 text-center text-xs text-zinc-500">Ручные ордера нет</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
+      )}
+      <div className="p-3 sm:p-4 md:p-6">
       {/* Header */}
-      <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-<div>
-           <h1 className="text-xl font-bold sm:text-2xl">
-             Trading Bot Dashboard
-             {IS_LIVE && (
-               <span className="mt-1 block w-fit rounded bg-red-600 px-2 py-0.5 text-sm sm:mt-0 sm:ml-2 sm:inline-block sm:align-middle">LIVE REAL MONEY</span>
-             )}
-           </h1>
-            <p className="text-zinc-400 text-sm mt-0.5">
-              Last updated: {fmtKyivTime(lastRefresh.toISOString())} (Киев)
-              <span className={`ml-2 inline-block w-2 h-2 rounded-full ${apiUp ? 'bg-green-400' : 'bg-red-500 animate-pulse'}`} title={apiUp ? "API connected" : "API disconnected"} />
-            </p>
-            {notice && (
-              <p className="mt-1 rounded border border-red-800 bg-red-950/60 px-2 py-1 text-sm text-red-300">
-                {notice}
-              </p>
+      <header className="mb-4 flex flex-col gap-3">
+        <div>
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold sm:text-2xl">
+            <span>Trading Bot Dashboard</span>
+            {IS_LIVE && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/50 bg-red-500/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-red-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+                LIVE REAL MONEY
+              </span>
             )}
-
-         </div>
-        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:justify-end">
+          </h1>
+          <p className="mt-1 flex items-center gap-2 text-xs text-[#8b949e]">
+            Last updated: {fmtKyivTime(lastRefresh.toISOString())} (Киев)
+            <span className={`inline-block w-2 h-2 rounded-full ${apiUp ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'}`} title={apiUp ? "API connected" : "API disconnected"} />
+          </p>
+          {notice && (
+            <p className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-sm text-red-300">
+              {notice}
+            </p>
+          )}
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
             onClick={handleRestartAll}
             disabled={restarting || applyingSize}
             title="Перезапустить процессы ботов, чтобы они подхватили новый код или конфиги. Позиции не закрываются — боты восстановят их из state-файлов."
-            className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+            className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
           >
             <RefreshCw className={`w-4 h-4 mr-2 ${restarting ? 'animate-spin' : ''}`} />
             {restarting ? 'Restarting...' : 'Restart bots'}
           </Button>
-          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 sm:w-auto">
+          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1 sm:w-auto">
             <label
-              className="text-xs text-zinc-400 whitespace-nowrap"
+              className="text-xs text-[#8b949e] whitespace-nowrap"
               title={
                 "Маржа = % от СВОБОДНОГО депозита (availableBalance), позиция = маржа × плечо. " +
                 "Задаёт значение сразу всем ботам и сбрасывает их персональную маржу в USD. " +
@@ -1993,19 +2163,19 @@ export default function Dashboard() {
               value={sizePctAll || String(displaySizePct)}
               onChange={e => setSizePctAll(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") void handleApplySizeToAll(); }}
-              className="w-20 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+              className="w-20 rounded border border-[#2b3440] bg-[#21262d] px-2 py-1 text-sm text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
             />
             <Button
               size="sm"
               variant="outline"
               onClick={handleApplySizeToAll}
               disabled={applyingSize}
-              className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+              className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
             >
               {applyingSize ? "Working..." : "Apply"}
             </Button>
             <label
-              className="flex items-center gap-1 text-xs text-zinc-400 whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-1 text-xs text-[#8b949e] whitespace-nowrap cursor-pointer"
               title="Обычно не требуется: боты перечитывают config_*.yaml на ходу. Нужно только для ботов, запущенных со старым кодом, или для структурных полей (плечо, таймфрейм)."
             >
               <input
@@ -2013,14 +2183,14 @@ export default function Dashboard() {
                 checked={restartAfterApply}
                 onChange={e => setRestartAfterApply(e.target.checked)}
                 disabled={applyingSize}
-                className="accent-zinc-400"
+                className="accent-[#8b949e]"
               />
               перезапустить сейчас
             </label>
           </div>
           {!IS_LIVE && (
-            <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 sm:w-auto">
-              <label className="text-xs text-zinc-400 whitespace-nowrap" title="Время протухания позиции в минутах. Позиция старше этого времени не занимает слот max_positions. 0 = выкл. Применится к новым позициям.">
+            <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1 sm:w-auto">
+              <label className="text-xs text-[#8b949e] whitespace-nowrap" title="Время протухания позиции в минутах. Позиция старше этого времени не занимает слот max_positions. 0 = выкл. Применится к новым позициям.">
                 Протухание, мин · всем
               </label>
               <input
@@ -2032,21 +2202,21 @@ export default function Dashboard() {
                 value={expiredMinutesAll || String(displayExpiredMinutes)}
                 onChange={e => setExpiredMinutesAll(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter") void handleApplyExpiredMinutesToAll(); }}
-                className="w-20 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                className="w-20 rounded border border-[#2b3440] bg-[#21262d] px-2 py-1 text-sm text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
               />
               <Button
                 size="sm"
                 variant="outline"
                 onClick={handleApplyExpiredMinutesToAll}
                 disabled={applyingLimits}
-                className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
               >
                 {applyingLimits ? "Working..." : "Apply"}
               </Button>
             </div>
           )}
-          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 sm:w-auto">
-            <label className="text-xs text-zinc-400 whitespace-nowrap" title="Через сколько минут позиция перестаёт занимать слот max_positions. 0 = никогда. Позиция при этом НЕ закрывается: живёт до TP / минимального плюса / лимита убытка позиции.">
+          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1 sm:w-auto">
+            <label className="text-xs text-[#8b949e] whitespace-nowrap" title="Через сколько минут позиция перестаёт занимать слот max_positions. 0 = никогда. Позиция при этом НЕ закрывается: живёт до TP / минимального плюса / лимита убытка позиции.">
               Слот, мин · всем
             </label>
             <input
@@ -2063,7 +2233,7 @@ export default function Dashboard() {
                   hint: "Позиция старше N минут перестаёт занимать слот max_positions, но продолжает жить и закрывается по TP / минимальному плюсу. 0 = никогда.",
                 });
               } }}
-              className="w-20 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+              className="w-20 rounded border border-[#2b3440] bg-[#21262d] px-2 py-1 text-sm text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
             />
             <Button
               size="sm"
@@ -2073,13 +2243,13 @@ export default function Dashboard() {
                 hint: "Позиция старше N минут перестаёт занимать слот max_positions, но продолжает жить и закрывается по TP / минимальному плюсу. 0 = никогда.",
               })}
               disabled={applyingLimits}
-              className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+              className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
             >
               {applyingLimits ? "Working..." : "Apply"}
             </Button>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 sm:w-auto">
-            <label className="text-xs text-zinc-400 whitespace-nowrap" title="Дневной стоп: net за день (прибыль минус убыток) ≤ -N% баланса на начало дня по Киеву → боты останавливаются до следующего дня.">
+          <div className="flex w-full flex-wrap items-center gap-1.5 rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1 sm:w-auto">
+            <label className="text-xs text-[#8b949e] whitespace-nowrap" title="Дневной стоп: net за день (прибыль минус убыток) ≤ -N% баланса на начало дня по Киеву → боты останавливаются до следующего дня.">
               Дневной убыток, % · всем
             </label>
             <input
@@ -2096,7 +2266,7 @@ export default function Dashboard() {
                   hint: "Дневной стоп: если net за день (прибыль минус убыток, в реальном времени) ≤ -N% баланса на начало дня (Europe/Kyiv), боты останавливаются и позиции закрываются. На смене дня боты поднимаются автоматически. 0 = выкл.",
                 });
               } }}
-              className="w-16 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-sm text-zinc-100 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+              className="w-16 rounded border border-[#2b3440] bg-[#21262d] px-2 py-1 text-sm text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
             />
             <Button
               size="sm"
@@ -2106,92 +2276,46 @@ export default function Dashboard() {
                 hint: "Дневной стоп: если net за день (прибыль минус убыток, в реальном времени) ≤ -N% баланса на начало дня (Europe/Kyiv), боты останавливаются и позиции закрываются. На смене дня боты поднимаются автоматически. 0 = выкл.",
               })}
               disabled={applyingLimits}
-              className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+              className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
             >
               {applyingLimits ? "Working..." : "Apply"}
             </Button>
           </div>
-          <Button variant="outline" size="sm" onClick={handleSync} disabled={syncing} className="border-zinc-700 text-zinc-300 hover:bg-zinc-800">
+          <Button variant="outline" size="sm" onClick={handleSync} disabled={syncing} className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
             <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Syncing...' : 'Sync Binance'}
           </Button>
-          <Button variant="outline" size="sm" onClick={load} className="border-zinc-700 text-zinc-300 hover:bg-zinc-800">
+          <Button variant="outline" size="sm" onClick={load} className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
             <RefreshCw className="w-4 h-4 mr-2" />Refresh
           </Button>
-<Button variant="destructive" size="sm" onClick={async () => {
-             if (!confirm(
-               "Stop ALL running bots and reload their configs from YAML?\n\n" +
-               "This will SIGKILL every bot process of this environment. Local " +
-               "position state files are KEPT, so a later Start restores the " +
-               "position with its SL/TP and reverse-chain. Open positions stay " +
-               "protected by exchange orders (SL/TP), but won't be tracked by " +
-               "the bot until you restart it."
-             )) return;
-             const r = await refreshBots();
-             alert(r.message || "All bots stopped, configs reloaded");
-             await load();
-         }} className="">
-           <RefreshCw className="w-4 h-4 mr-2" />Stop All & Reload Configs
-
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleCloseAllReset} className="border-yellow-700 text-yellow-300 hover:bg-yellow-900">
-            <Square className="w-4 h-4 mr-2" />Close All & Reset
-          </Button>
-          <Button variant="destructive" size="sm" onClick={async () => {
-            if (confirm('Delete ALL trades? This cannot be undone.')) {
-              const r = await clearTrades();
-              alert(`Deleted: ${r.deleted} trades. Restart bots manually.`);
-              window.location.reload();
-            }
-          }} className="border-red-700 text-red-300 hover:bg-red-900">
-            Clear DB
+          <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
+            <a href="/settings" title="Настройки ключей и режима Free/PRO (по паролю)">
+              <Settings className="w-4 h-4 mr-2" />Настройки
+            </a>
           </Button>
         </div>
-      </div>
+      </header>
 
       {loading ? (
-        <div className="flex items-center justify-center h-64 text-zinc-400">
+        <div className="flex items-center justify-center h-64 text-[#8b949e]">
           <RefreshCw className="w-6 h-6 animate-spin mr-3" />Loading...
         </div>
       ) : (
         <div className="space-y-6">
           <StatsRow stats={stats} account={account} />
 
-          <div>
-            <h2 className="text-lg font-semibold mb-3 flex items-center gap-2">
-              <Activity className="w-5 h-5 text-zinc-400" />Bots
-            </h2>
-            {bots.length === 0 ? (
-              <Card className="border border-zinc-800 bg-zinc-900">
-                <CardContent className="py-12 text-center text-zinc-500">
-                  No bots configured. Add bots to the database to get started.
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-4">
-                {bots.map((bot) => (
-                   <BotCard key={bot.symbol} bot={bot} onToggle={() => handleToggle(bot)} onKill={() => handleKill(bot)} onSaveConfig={handleSaveConfig} isToggling={toggling === bot.symbol} onDelete={handleDeleteBot} trades={allTradesRaw} indicator={indicators[bot.symbol] ?? null} onOpenManual={setManualSymbol} />
-                ))}
-              </div>
-            )}
-          </div>
+          <LicensePanel license={license} onChange={setLicense} />
 
           <Tabs defaultValue="chart">
-            {IS_LIVE && (
-              <div className="mb-3 rounded-md border-2 border-red-600 bg-red-950/40 px-3 py-2 text-red-300">
-                <span className="font-semibold">LIVE REAL MONEY</span>
-                <span className="ml-2 text-xs">окружение live, API :5001 — интерфейс намеренно красный, чтобы не путать с тестнетом</span>
-              </div>
-            )}
             {/* Сводка reverse-цепочек — видна на любой вкладке */}
-            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs">
-              <span className="font-semibold text-zinc-300">🔁 Reverse-цепочки</span>
-              <span className="text-zinc-400">
-                активных: <b className={reverseOpen.length ? "text-sky-300" : "text-zinc-300"}>{reverseOpen.length}</b>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-2 text-xs">
+              <span className="font-semibold text-[#c9d1d9]">🔁 Reverse-цепочки</span>
+              <span className="text-[#8b949e]">
+                активных: <b className={reverseOpen.length ? "text-sky-300" : "text-[#c9d1d9]"}>{reverseOpen.length}</b>
               </span>
               {lastReverse ? (
-                <span className="text-zinc-400">
-                  последняя нога: <b className="text-zinc-200">{lastReverse.symbol}</b>{" "}
+                <span className="text-[#8b949e]">
+                  последняя нога: <b className="text-[#e6edf3]">{lastReverse.symbol}</b>{" "}
                   шаг {lastReverse.chain_depth ?? "—"} ·{" "}
                   <span className={String(lastReverse.exit_reason || "").startsWith("REVERSE") ? "text-amber-300" : "text-emerald-300"}>
                     {lastReverse.exit_reason || (lastReverse.is_open ? "открыта" : "—")}
@@ -2199,33 +2323,33 @@ export default function Dashboard() {
                   · {fmt(lastReverse.pnl, 3)} USD · {fmtTime(lastReverse.exit_time || lastReverse.entry_time)}
                 </span>
               ) : (
-                <span className="text-zinc-500">пока ни одной цепочки</span>
+                <span className="text-[#6e7681]">пока ни одной цепочки</span>
               )}
             </div>
-            <TabsList className="no-scrollbar flex h-9 w-full items-center justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-900 p-1">
-              <TabsTrigger value="chart" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
+            <TabsList className="no-scrollbar flex h-9 w-full items-center justify-start gap-1 overflow-x-auto rounded-lg border border-[#2b3440] bg-[#161b22] p-1">
+              <TabsTrigger value="chart" className="shrink-0 px-2 text-xs data-[state=active]:bg-[#2b3440] sm:px-3 sm:text-sm">
                 <TrendingUp className="w-4 h-4 mr-1.5" />PnL Chart
               </TabsTrigger>
-              <TabsTrigger value="recommendations" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
+              <TabsTrigger value="recommendations" className="shrink-0 px-2 text-xs data-[state=active]:bg-[#2b3440] sm:px-3 sm:text-sm">
                 Рекомендации
               </TabsTrigger>
-              <TabsTrigger value="trades" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
+              <TabsTrigger value="trades" className="shrink-0 px-2 text-xs data-[state=active]:bg-[#2b3440] sm:px-3 sm:text-sm">
                 <BarChart2 className="w-4 h-4 mr-1.5" />Trades
               </TabsTrigger>
-              <TabsTrigger value="stats" className="shrink-0 px-2 text-xs data-[state=active]:bg-zinc-700 sm:px-3 sm:text-sm">
+              <TabsTrigger value="stats" className="shrink-0 px-2 text-xs data-[state=active]:bg-[#2b3440] sm:px-3 sm:text-sm">
                 <Settings className="w-4 h-4 mr-1.5" />Stats
               </TabsTrigger>
               {IS_LIVE && (
-                <TabsTrigger value="live" className="shrink-0 px-2 text-xs data-[state=active]:bg-red-800 sm:px-3 sm:text-sm">
+                <TabsTrigger value="live" className="shrink-0 px-2 text-xs data-[state=active]:bg-[#2b3440] sm:px-3 sm:text-sm">
                   <AlertTriangle className="w-4 h-4 mr-1.5" />LIVE
                 </TabsTrigger>
               )}
             </TabsList>
 
             <TabsContent value="chart" className="mt-4">
-              <Card className="border border-zinc-800 bg-zinc-900">
+              <Card className="border border-[#2b3440] bg-[#161b22]">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-base text-zinc-300">Cumulative PnL (all symbols)</CardTitle>
+                  <CardTitle className="text-base text-[#c9d1d9]">Cumulative PnL (all symbols)</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <PnlChart trades={trades} />
@@ -2247,7 +2371,7 @@ export default function Dashboard() {
                 <select
                   value={selectedSymbol}
                   onChange={e => setSelectedSymbol(e.target.value)}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-300 focus:outline-none focus:ring-1 focus:ring-zinc-500 sm:w-auto"
+                  className="w-full rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-1.5 text-sm text-[#c9d1d9] focus:outline-none focus:ring-1 focus:ring-[#3b4656] sm:w-auto"
                 >
                   <option value="all">All symbols</option>
                   {symbols.map(s => (
@@ -2257,7 +2381,7 @@ export default function Dashboard() {
                 <select
                   value={selectedReason}
                   onChange={e => setSelectedReason(e.target.value)}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-300 focus:outline-none focus:ring-1 focus:ring-zinc-500 sm:w-auto"
+                  className="w-full rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-1.5 text-sm text-[#c9d1d9] focus:outline-none focus:ring-1 focus:ring-[#3b4656] sm:w-auto"
                   title="Фильтр по причине закрытия / открытым позициям"
                 >
                   <option value="all">All reasons</option>
@@ -2270,26 +2394,26 @@ export default function Dashboard() {
                   variant="outline"
                   size="sm"
                   onClick={handleExportCSV}
-                  className="w-full justify-center border-zinc-700 text-zinc-300 hover:bg-zinc-800 sm:w-auto"
+                  className="w-full justify-center border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d] sm:w-auto"
                 >
                   <Download className="w-4 h-4 mr-2" />
                   Export CSV
                 </Button>
               </div>
-              <Card className="mb-3 border border-zinc-800 bg-zinc-900">
+              <Card className="mb-3 border border-[#2b3440] bg-[#161b22]">
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm text-zinc-300">
+                  <CardTitle className="text-sm text-[#c9d1d9]">
                     Reverse-цепочки — последние ноги (без логов)
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
                   {reverseRecent.length === 0 ? (
-                    <p className="text-xs text-zinc-500">Цепочек ещё не было.</p>
+                    <p className="text-xs text-[#6e7681]">Цепочек ещё не было.</p>
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="border-b border-zinc-800 text-xs text-zinc-500">
+                          <tr className="border-b border-[#2b3440] text-xs text-[#6e7681]">
                             <th className="px-2 py-1 text-left">Время</th>
                             <th className="px-2 py-1 text-left">Пара</th>
                             <th className="px-2 py-1 text-left">Направление</th>
@@ -2303,11 +2427,11 @@ export default function Dashboard() {
                             const reason = String(t.exit_reason || "");
                             const opened = t.is_open || reason === "";
                             return (
-                              <tr key={t.id} className="border-b border-zinc-800/50">
-                                <td className="px-2 py-1 text-xs text-zinc-400">{fmtTime(t.exit_time || t.entry_time)}</td>
-                                <td className="px-2 py-1 text-xs text-zinc-200">{t.symbol}</td>
-                                <td className="px-2 py-1 text-xs text-zinc-300">{t.direction}</td>
-                                <td className="px-2 py-1 text-center text-xs text-zinc-200">{t.chain_depth ?? "—"}</td>
+                              <tr key={t.id} className="border-b border-[#2b3440]/50">
+                                <td className="px-2 py-1 text-xs text-[#8b949e]">{fmtTime(t.exit_time || t.entry_time)}</td>
+                                <td className="px-2 py-1 text-xs text-[#e6edf3]">{t.symbol}</td>
+                                <td className="px-2 py-1 text-xs text-[#c9d1d9]">{t.direction}</td>
+                                <td className="px-2 py-1 text-center text-xs text-[#e6edf3]">{t.chain_depth ?? "—"}</td>
                                 <td className="px-2 py-1 text-xs">
                                   {opened ? (
                                     <span className="text-sky-300">нога открыта, цепочка продолжается</span>
@@ -2316,7 +2440,7 @@ export default function Dashboard() {
                                   ) : reason === "REVERSE_BACKSTOP" ? (
                                     <span className="text-amber-300">backstop — цикл закрыт</span>
                                   ) : (
-                                    <span className="text-zinc-400">{reason || "—"}</span>
+                                    <span className="text-[#8b949e]">{reason || "—"}</span>
                                   )}
                                 </td>
                                 <td className={`px-2 py-1 text-right text-xs font-mono ${(t.pnl ?? 0) >= 0 ? "text-emerald-300" : "text-red-300"}`}>
@@ -2345,8 +2469,127 @@ export default function Dashboard() {
             </TabsContent>
 
           </Tabs>
+
+          <BotsTable
+            bots={bots}
+            indicators={indicators}
+            trades={allTradesRaw}
+            toggling={toggling}
+            arming={arming}
+            onToggle={handleToggle}
+            onArm={handleArm}
+            onKill={handleKill}
+            onSaveConfig={handleSaveConfig}
+            onDelete={handleDeleteBot}
+            onOpenManual={setManualSymbol}
+          />
+
         </div>
       )}
+
+      {/* Ручные ордера: все заявки ручного входа (включая лимитные),
+          с кнопкой удаления. Лимитные дополнительно удаляются автоматически
+          по правилам (цена/время). */}
+      <div className="mt-6 overflow-hidden rounded-xl border border-[#2b3440] bg-[#161b22]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b3440] px-3 py-2">
+          <div className="text-sm font-semibold text-white">Ручные ордера</div>
+          <span className="text-[11px] text-[#8b949e]">
+            Лимитные ордера можно удалить здесь; они также удаляются автоматически (по цене или времени).
+          </span>
+        </div>
+        <div className="max-h-72 overflow-auto">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-[#161b22]">
+              <tr>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">ID</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Символ</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Side</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Тип</th>
+                <th className="px-3 py-2 text-right text-xs text-[#6e7681]">Лимит</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Отмена</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Статус</th>
+                <th className="px-3 py-2 text-left text-xs text-[#6e7681]">Примечание</th>
+                <th className="px-3 py-2 text-right text-xs text-[#6e7681]">Действие</th>
+              </tr>
+            </thead>
+            <tbody>
+              {manualOrders.map((o) => (
+                <tr
+                  key={o.id}
+                  onClick={() => { setManualSymbol(o.symbol); setManualDialogPrefill(o); }}
+                  className="cursor-pointer border-b border-[#2b3440]/50"
+                  title="Открыть диалог ручного входа для символа"
+                >
+                  <td className="px-3 py-2 font-mono text-xs text-[#8b949e]">{o.id}</td>
+                  <td className="px-3 py-2 text-xs text-[#c9d1d9]">{o.symbol}</td>
+                  <td className="px-3 py-2 text-xs text-[#c9d1d9]">{o.side}</td>
+                  <td className="px-3 py-2 text-xs text-[#c9d1d9]">{o.order_type === "limit" ? "limit" : "market"}</td>
+                  <td className="px-3 py-2 text-right font-mono text-xs text-[#c9d1d9]">{o.order_type === "limit" && o.limit_price != null ? fmt(o.limit_price) : "—"}</td>
+                  <td className="px-3 py-2 text-xs text-[#c9d1d9]">{manualOrderCancelCell(o)}</td>
+                  <td className="px-3 py-2 text-xs text-[#c9d1d9]">
+                    {o.status === "pending" ? "Ожидание" : o.status === "claimed" ? "Выполняется" : o.status === "done" ? "Готово" : o.status === "failed" ? "Не выполнен" : "Отменён"}
+                  </td>
+                  <td className="px-3 py-2 text-xs text-[#8b949e]">{o.note ?? "—"}</td>
+                  <td className="px-3 py-2 text-right">
+                    {(o.status === "pending" || o.status === "claimed") && (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); void cancelManualOrderById(o.id); }}
+                        className="rounded border border-[#2b3440] px-2 py-1 text-[11px] text-[#c9d1d9] transition hover:bg-[#21262d]"
+                      >
+                        Отменить
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {manualOrders.length === 0 && (
+                <tr><td colSpan={9} className="px-3 py-4 text-center text-xs text-[#6e7681]">Ручные ордера нет</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Опасные действия — отдельно от обычных кнопок */}
+      <div className="mt-6 rounded-xl border border-red-500/30 bg-[#161b22] p-3">
+        <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-red-300">
+          <AlertTriangle className="h-3.5 w-3.5" /> Опасные действия
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+<Button variant="outline" size="sm" onClick={async () => {
+             if (!confirm(
+               "Stop ALL running bots and reload their configs from YAML?\n\n" +
+               "This will SIGKILL every bot process of this environment. Local " +
+               "position state files are KEPT, so a later Start restores the " +
+               "position with its SL/TP and reverse-chain. Open positions stay " +
+               "protected by exchange orders (SL/TP), but won't be tracked by " +
+               "the bot until you restart it."
+             )) return;
+             const r = await refreshBots();
+             alert(r.message || "All bots stopped, configs reloaded");
+             await load();
+         }} className="border-red-500/50 text-red-300 hover:bg-red-500/10">
+           <RefreshCw className="w-4 h-4 mr-2" />Stop All & Reload Configs
+
+          </Button>
+          <Button variant="outline" size="sm" onClick={handleCloseAllReset} className="border-red-500/50 text-red-300 hover:bg-red-500/10">
+            <Square className="w-4 h-4 mr-2" />Close All & Reset
+          </Button>
+          <Button variant="destructive" size="sm" onClick={async () => {
+            if (confirm('Delete ALL trades? This cannot be undone.')) {
+              const r = await clearTrades();
+              alert(`Deleted: ${r.deleted} trades. Restart bots manually.`);
+              window.location.reload();
+            }
+          }}>
+            Clear DB
+          </Button>
+        </div>
+        <p className="mt-2 text-[11px] text-[#6e7681]">
+          Останавливает ботов, закрывает позиции или удаляет историю сделок. Держите отдельно от обычных настроек.
+        </p>
+      </div>
 
       {/* Карточка клиента: открывается по клику на строку в списке пользователей */}
 
@@ -2355,17 +2598,19 @@ export default function Dashboard() {
           key={manualDialogPrefill != null ? `order-${manualDialogPrefill.id}` : manualSymbol}
           symbol={manualSymbol}
           modeEnabled={true}
+          paidAiAvailable={!!license && license.edition === "pro" && license.licensed && license.canStartNewEntries}
           onClose={() => { setManualSymbol(null); setManualDialogPrefill(null); }}
           onOpened={() => { void load(); }}
           initialOrder={manualDialogPrefill}
         />
       )}
       {/* Постоянный футер с предупреждением о рисках */}
-      <div className="mt-6 pt-4 border-t border-zinc-700/50">
-        <div className={`flex items-center gap-2 text-[10px] ${IS_LIVE ? "text-red-300/70" : "text-zinc-400/70"}`}>
-          <AlertTriangle className="w-3 h-3 flex-shrink-0" />
+      <div className="mt-6 border-t border-[#2b3440] pt-4">
+        <div className="flex items-center gap-2 text-[10px] text-[#6e7681]">
+          <AlertTriangle className="w-3 h-3 flex-shrink-0 text-amber-400" />
           <span>Не является инвестиционной рекомендацией. Фьючерсы с плечом — высокий риск; возможна потеря всего депозита. Авторы не несут ответственности за убытки.</span>
         </div>
+      </div>
       </div>
     </div>
   );

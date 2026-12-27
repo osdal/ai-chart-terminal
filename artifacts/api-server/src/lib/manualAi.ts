@@ -1,16 +1,20 @@
 import { logger } from "./logger";
+import { licenseStatus } from "./license";
+import { PAID_AI_DEFAULT_MODEL } from "./settingsStore";
 
 /**
- * Бесплатный автоматический AI-разбор графика для диалога ручного входа.
+ * Автоматический AI-разбор графика для диалога ручного входа.
  *
  * Сервер получает от дашборда уже готовый PNG (data URL) и тот же промпт,
  * который используется для ручного сценария Claude web, и пересылает их
- * одному из бесплатных vision-провайдеров (Gemini / OpenRouter / Groq).
+ * одному из vision-провайдеров:
+ *  - бесплатные: Gemini / OpenRouter-free / Groq;
+ *  - платный PRO: отдельный ключ OpenRouter и выбранная в настройках модель.
  * Ручной сценарий при этом не меняется: эндпоинт только возвращает текст
  * ответа модели, а дашборд сам разбирает JSON и подставляет поля формы.
  * Ордер автоматически не отправляется.
  */
-export type ManualAiProvider = "gemini" | "openrouter" | "groq";
+export type ManualAiProvider = "gemini" | "openrouter" | "groq" | "openrouter_paid";
 
 export interface ManualAiInput {
   prompt: string;
@@ -36,7 +40,11 @@ export class ManualAiError extends Error {
   }
 }
 
-export const MANUAL_AI_PROVIDERS: ManualAiProvider[] = ["gemini", "openrouter", "groq"];
+export const MANUAL_AI_FREE_PROVIDERS: ManualAiProvider[] = ["gemini", "openrouter", "groq"];
+export const MANUAL_AI_PROVIDERS: ManualAiProvider[] = [
+  ...MANUAL_AI_FREE_PROVIDERS,
+  "openrouter_paid",
+];
 export const MANUAL_AI_MAX_PROMPT_CHARS = 30000;
 export const MANUAL_AI_MAX_IMAGE_CHARS = 10 * 1024 * 1024;
 export const MANUAL_AI_TIMEOUT_MS = 75000;
@@ -52,6 +60,9 @@ export function manualAiDefaultModel(provider: ManualAiProvider): string {
   if (provider === "openrouter") {
     return (process.env.MANUAL_AI_OPENROUTER_MODEL || "google/gemma-3-27b-it:free").trim();
   }
+  if (provider === "openrouter_paid") {
+    return (process.env.PAID_AI_OPENROUTER_MODEL || PAID_AI_DEFAULT_MODEL).trim();
+  }
   return (process.env.MANUAL_AI_GROQ_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
 }
 
@@ -62,7 +73,15 @@ function manualAiEnvKey(provider: ManualAiProvider): string {
   if (provider === "openrouter") {
     return (process.env.OPENROUTER_API_KEY || "").trim();
   }
+  if (provider === "openrouter_paid") {
+    return (process.env.PAID_AI_OPENROUTER_API_KEY || "").trim();
+  }
   return (process.env.GROQ_API_KEY || "").trim();
+}
+
+export function manualAiPaidAvailable(): boolean {
+  const lic = licenseStatus();
+  return lic.edition === "pro" && lic.licensed && lic.canStartNewEntries;
 }
 
 function isManualAiProvider(v: string): v is ManualAiProvider {
@@ -85,7 +104,7 @@ export function resolveManualAiProvider(requested?: string): ManualAiProvider {
     }
     return raw;
   }
-  for (const p of MANUAL_AI_PROVIDERS) {
+  for (const p of MANUAL_AI_FREE_PROVIDERS) {
     if (manualAiEnvKey(p)) return p;
   }
   return "gemini";
@@ -146,7 +165,9 @@ function friendlyProviderHttpError(
     ? "Gemini"
     : provider === "openrouter"
       ? "OpenRouter"
-      : "Groq";
+      : provider === "openrouter_paid"
+        ? "OpenRouter PRO"
+        : "Groq";
   if (status === 429) {
     return new ManualAiError(
       429,
@@ -307,7 +328,7 @@ async function callGemini(
 }
 
 async function callOpenAiCompatible(
-  provider: "openrouter" | "groq",
+  provider: "openrouter" | "openrouter_paid" | "groq",
   endpoint: string,
   model: string,
   apiKey: string,
@@ -319,10 +340,12 @@ async function callOpenAiCompatible(
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
   };
-  if (provider === "openrouter") {
+  if (provider === "openrouter" || provider === "openrouter_paid") {
     // OpenRouter рекомендует указывать источник запроса.
     headers["HTTP-Referer"] = "https://trading-bot.local";
-    headers["X-Title"] = "Trading Bot Manual AI";
+    headers["X-Title"] = provider === "openrouter_paid"
+      ? "Trading Bot Manual AI PRO"
+      : "Trading Bot Manual AI";
   }
   const data = await providerFetchJson(
     provider,
@@ -367,16 +390,31 @@ export async function analyzeManualOrderImage(
   }
   const image = parseManualAiImageDataUrl(input.imageDataUrl);
   const provider = resolveManualAiProvider(input.provider);
-  const apiKey = String(input.apiKey ?? "").trim() || manualAiEnvKey(provider);
+  if (provider === "openrouter_paid" && !manualAiPaidAvailable()) {
+    throw new ManualAiError(
+      403,
+      "Платный AI (OpenRouter PRO) доступен только при активном PRO-режиме или действующей лицензии.",
+    );
+  }
+  // Для платного OpenRouter ключ берётся только из настроек сервера:
+  // браузер не должен подменять его своим значением.
+  const apiKey =
+    provider === "openrouter_paid"
+      ? manualAiEnvKey(provider)
+      : String(input.apiKey ?? "").trim() || manualAiEnvKey(provider);
   if (!apiKey) {
     const envName = provider === "gemini"
       ? "GEMINI_API_KEY"
       : provider === "openrouter"
         ? "OPENROUTER_API_KEY"
-        : "GROQ_API_KEY";
+        : provider === "openrouter_paid"
+          ? "PAID_AI_OPENROUTER_API_KEY"
+          : "GROQ_API_KEY";
     throw new ManualAiError(
       400,
-      `Не задан API-ключ для ${provider}. Введите ключ в настройках AI-разбора в дашборде или добавьте ${envName} в .env на сервере.`,
+      provider === "openrouter_paid"
+        ? `Не задан ключ платного AI. Добавьте PAID_AI_OPENROUTER_API_KEY на странице /settings.`
+        : `Не задан API-ключ для ${provider}. Введите ключ в настройках AI-разбора в дашборде или добавьте ${envName} в .env на сервере.`,
     );
   }
   const model = String(input.model ?? "").trim() || manualAiDefaultModel(provider);
@@ -387,9 +425,9 @@ export async function analyzeManualOrderImage(
   let text: string;
   if (provider === "gemini") {
     text = await callGemini(model, apiKey, prompt, image, fetchImpl);
-  } else if (provider === "openrouter") {
+  } else if (provider === "openrouter" || provider === "openrouter_paid") {
     text = await callOpenAiCompatible(
-      "openrouter",
+      provider,
       OPENROUTER_ENDPOINT,
       model,
       apiKey,

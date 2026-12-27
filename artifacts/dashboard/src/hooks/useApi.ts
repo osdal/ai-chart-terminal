@@ -226,7 +226,7 @@ export async function fetchManualOrders(
   return apiFetch(`${API}/manual-orders?${qs.toString()}`);
 }
 
-export type ManualAiProvider = "gemini" | "openrouter" | "groq";
+export type ManualAiProvider = "gemini" | "openrouter" | "groq" | "openrouter_paid";
 
 export interface AnalyzeManualOrderAiPayload {
   prompt: string;
@@ -942,4 +942,314 @@ export function scaleReducePreview(symbol: string, reduceUsdt: number): Promise<
 export function scaleReduceExecute(symbol: string, reduceUsdt: number): Promise<ScaleResult> {
   // Аналогично: /execute + reduce_usdt → action=reduce_execute на стороне бота.
   return scaleRequest("execute", symbol, 0, reduceUsdt);
+}
+
+// ── Лицензия локальной версии ────────────────────────────────────────────────
+
+export type LicenseEdition = "free" | "pro";
+export type LicenseState =
+  | "free"
+  | "active"
+  | "expired"
+  | "unlicensed"
+  | "revoked"
+  | "invalid";
+
+export interface LicenseStatus {
+  edition: LicenseEdition;
+  hostedSite?: boolean;
+  status: LicenseState;
+  licensed: boolean;
+  canStartNewEntries: boolean;
+  maxActivePairs: number;
+  paidUntil: string | null;
+  telegramId: number | null;
+  username: string;
+  installationId: string | null;
+  deviceName: string | null;
+  activatedAt: string | null;
+  lastCheckAt: string | null;
+  lastSuccessfulCheckAt: string | null;
+  lastCheckError: string | null;
+  manageUrl: string;
+  serviceUrl: string;
+  message: string | null;
+}
+
+async function licenseRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const r = await fetch(`${API}/license${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+      },
+      signal: ctrl.signal,
+    });
+    let data: any = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (!r.ok) {
+      throw new Error(String(data?.error || data?.message || `API ${r.status}`));
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "AbortError") {
+      throw new Error("Сервис лицензий не ответил вовремя (таймаут)");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function fetchLicenseStatus(): Promise<LicenseStatus> {
+  return licenseRequest<LicenseStatus>("/status");
+}
+
+export function activateLicense(code: string): Promise<LicenseStatus & { ok?: boolean }> {
+  return licenseRequest<LicenseStatus & { ok?: boolean }>("/activate", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function checkLicense(): Promise<LicenseStatus & { ok?: boolean }> {
+  return licenseRequest<LicenseStatus & { ok?: boolean }>("/check", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+// ── Настройки /settings (защищены паролем, cookie-сессия) ────────────────────
+
+export interface SettingsSession {
+  configured: boolean;
+  authenticated: boolean;
+  hostedSite: boolean;
+}
+
+export interface SettingsMaskedField {
+  configured: boolean;
+  mask: string | null;
+}
+
+export interface SettingsBinanceView {
+  apiKey: SettingsMaskedField;
+  apiSecret: SettingsMaskedField;
+  keysChanged: boolean;
+  env: string;
+  envFile: string;
+  testnet: boolean;
+}
+
+export interface BotSettingView {
+  key: string;
+  section: "sizing" | "exits" | "risk" | "reverse" | "fees";
+  label: string;
+  hint?: string;
+  kind: "number" | "integer" | "boolean" | "enum";
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: string[];
+  value: number | boolean | string;
+  default: number | boolean | string;
+  scope: "bot" | "global" | "runtime";
+  restartRequired: boolean;
+  differentPairs: number;
+  totalPairs: number;
+}
+
+export interface BotSettingsView {
+  env: string;
+  totalPairs: number;
+  updatedAt: string | null;
+  settings: BotSettingView[];
+}
+
+export interface ManualOrderDefaults {
+  volumeUsd: number;
+  slPct: number;
+  tpPct: number;
+}
+
+export interface SettingsSnapshot {
+  hostedSite: boolean;
+  mode: {
+    edition: LicenseEdition;
+    hostedSite: boolean;
+    status: LicenseState;
+    licensed: boolean;
+    canSwitch: boolean;
+    canStartNewEntries: boolean;
+    maxActivePairs: number;
+    message: string | null;
+  };
+  license: LicenseStatus;
+  binance: SettingsBinanceView;
+  binanceEnvs: {
+    live: SettingsBinanceView;
+    testnet: SettingsBinanceView;
+  };
+  freeAi: {
+    gemini: SettingsMaskedField;
+    groq: SettingsMaskedField;
+    openrouter: SettingsMaskedField;
+  };
+  paidAi: {
+    openrouterKey: SettingsMaskedField;
+    model: string | null;
+    defaultModel: string;
+  };
+  botSettings: BotSettingsView;
+}
+
+export type AiSettingFieldName =
+  | "gemini"
+  | "groq"
+  | "openrouter_free"
+  | "openrouter_paid"
+  | "paid_model";
+
+async function settingsRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  const hasJsonBody = init.body !== undefined;
+  try {
+    const r = await fetch(`${API}/settings${path}`, {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        ...(hasJsonBody ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers || {}),
+      },
+      signal: ctrl.signal,
+    });
+    let data: any = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (!r.ok) {
+      const err = new Error(String(data?.error || data?.message || `API ${r.status}`));
+      (err as Error & { status?: number; code?: string }).status = r.status;
+      (err as Error & { code?: string }).code = data?.code;
+      throw err;
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "AbortError") {
+      throw new Error("API настроек не ответил вовремя (таймаут)");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function fetchSettingsSession(): Promise<SettingsSession> {
+  return settingsRequest<SettingsSession>("/session");
+}
+
+export function loginSettings(password: string): Promise<{ ok: boolean }> {
+  return settingsRequest<{ ok: boolean }>("/login", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
+export function logoutSettings(): Promise<{ ok: boolean }> {
+  return settingsRequest<{ ok: boolean }>("/logout", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function fetchSettings(): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>("");
+}
+
+export function saveBinanceKeys(apiKey: string, apiSecret: string): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>("/binance", {
+    method: "PUT",
+    body: JSON.stringify({ apiKey, apiSecret }),
+  });
+}
+
+export function deleteBinanceKeys(): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>("/binance", { method: "DELETE" });
+}
+
+export function saveBinanceKeysForEnv(
+  env: "live" | "testnet",
+  apiKey: string,
+  apiSecret: string,
+): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>(`/binance/${env}`, {
+    method: "PUT",
+    body: JSON.stringify({ apiKey, apiSecret }),
+  });
+}
+
+export function deleteBinanceKeysForEnv(env: "live" | "testnet"): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>(`/binance/${env}`, { method: "DELETE" });
+}
+
+export function saveBotSettings(
+  settings: Record<string, number | boolean | string>,
+  applyToAll = true,
+): Promise<SettingsSnapshot & { ok: boolean; result: { appliedPairs: number; appliedFields: string[]; changedKeys: string[] } }> {
+  return settingsRequest<SettingsSnapshot & { ok: boolean; result: { appliedPairs: number; appliedFields: string[]; changedKeys: string[] } }>("/bots", {
+    method: "PUT",
+    body: JSON.stringify({ settings, applyToAll }),
+  });
+}
+
+export function restartRunningBots(): Promise<{
+  ok: boolean;
+  restarted: string[];
+  failed: Array<{ symbol: string; error?: string; message?: string }>;
+  stopped: string[];
+}> {
+  return settingsRequest("/restart-bots", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function fetchManualOrderDefaults(): Promise<ManualOrderDefaults> {
+  return settingsRequest<ManualOrderDefaults>("/public/manual-defaults");
+}
+
+export function saveAiSetting(
+  field: AiSettingFieldName,
+  value: string,
+): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>(`/ai/${encodeURIComponent(field)}`, {
+    method: "PUT",
+    body: JSON.stringify({ value }),
+  });
+}
+
+export function deleteAiSetting(field: AiSettingFieldName): Promise<SettingsSnapshot> {
+  return settingsRequest<SettingsSnapshot>(`/ai/${encodeURIComponent(field)}`, {
+    method: "DELETE",
+  });
+}
+
+export function setSiteEdition(
+  edition: LicenseEdition,
+): Promise<SettingsSnapshot & { ok: boolean; edition: LicenseEdition }> {
+  return settingsRequest<SettingsSnapshot & { ok: boolean; edition: LicenseEdition }>("/mode", {
+    method: "PUT",
+    body: JSON.stringify({ edition }),
+  });
 }

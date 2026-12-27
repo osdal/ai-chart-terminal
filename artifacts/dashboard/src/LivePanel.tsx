@@ -36,7 +36,7 @@ class LivePanelErrorBoundary extends Component<{ children: ReactNode }, { hasErr
   render() {
     if (this.state.hasError) {
       return (
-        <div className="rounded-md border-2 border-red-600 bg-red-950/40 p-3 text-red-300">
+        <div className="rounded-md border border-red-500/50 bg-red-500/10 p-3 text-red-300">
           <div className="font-semibold">LIVE Panel Error</div>
           <pre className="text-xs mt-2 overflow-auto">{this.state.error?.message || "Unknown error"}</pre>
           <pre className="text-xs mt-2 overflow-auto">{this.state.error?.stack || ""}</pre>
@@ -97,7 +97,7 @@ function NumField({
 }) {
   return (
     <label className="flex min-w-0 flex-col gap-1" title={title}>
-      <span className="text-[11px] leading-tight text-zinc-500">{label}</span>
+      <span className="text-[11px] leading-tight text-[#6e7681]">{label}</span>
       <div className="flex items-center gap-1">
         <input
           value={value}
@@ -106,13 +106,13 @@ function NumField({
             if (e.key === "Enter") onSet();
           }}
           inputMode={inputMode}
-          className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs"
+          className="min-w-0 flex-1 rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 font-mono text-xs"
         />
-        {suffix && <span className="text-xs text-zinc-500">{suffix}</span>}
+        {suffix && <span className="text-xs text-[#6e7681]">{suffix}</span>}
         <button
           onClick={onSet}
           disabled={disabled}
-          className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-50"
+          className="shrink-0 rounded border border-[#2b3440] px-2 py-1 text-xs hover:bg-[#21262d] disabled:opacity-50"
         >
           set
         </button>
@@ -209,15 +209,15 @@ function ScaleVolumeModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-[#2b3440] bg-[#161b22] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[#2b3440] px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-zinc-100">
+            <h3 className="text-base font-semibold text-[#e6edf3]">
               {isReduce ? "Уменьшить объём" : "Добавить объём"} · {symbol}
             </h3>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-[#6e7681]">
               {pos?.direction} · текущий вход ${fmtPrice(pos?.entry_price ?? 0)} · объём {pos?.remaining_qty ?? "—"}
             </p>
           </div>
@@ -227,23 +227,23 @@ function ScaleVolumeModal({
         <div className="space-y-4 p-5">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <label className="text-xs text-zinc-400">Режим:</label>
-              <div className="inline-flex items-center border border-zinc-700 rounded-md bg-zinc-950">
+              <label className="text-xs text-[#8b949e]">Режим:</label>
+              <div className="inline-flex items-center border border-[#2b3440] rounded-md bg-[#0d1117]">
                 <button
                   onClick={() => { setMode("add"); resetCalc(); }}
-                  className={`px-3 py-1 text-xs text-zinc-300 transition-colors ${
-                    isReduce ? "text-zinc-500 bg-zinc-900" : "bg-emerald-900/20 text-emerald-300"
+                  className={`px-3 py-1 text-xs text-[#c9d1d9] transition-colors ${
+                    isReduce ? "text-[#6e7681] bg-[#161b22]" : "bg-emerald-900/20 text-emerald-300"
                   }`}
                 >Добавить</button>
                 <button
                   onClick={() => { setMode("reduce"); resetCalc(); }}
-                  className={`px-3 py-1 text-xs text-zinc-300 transition-colors ${
-                    isReduce ? "bg-emerald-900/20 text-emerald-300" : "text-zinc-500 bg-zinc-900"
+                  className={`px-3 py-1 text-xs text-[#c9d1d9] transition-colors ${
+                    isReduce ? "bg-emerald-900/20 text-emerald-300" : "text-[#6e7681] bg-[#161b22]"
                   }`}
                 >Уменьшить</button>
               </div>
             </div>
-            <label className="text-xs text-zinc-400">
+            <label className="text-xs text-[#8b949e]">
               Сумма {isReduce ? "убавления" : "добавки"}, USDT (это размер позиции, не маржа)
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -254,14 +254,14 @@ function ScaleVolumeModal({
                 placeholder={isReduce ? "например 10" : "например 5"}
                 value={amount}
                 onChange={(e) => { setAmount(e.target.value); resetCalc(); }}
-                className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-sky-500 focus:outline-none sm:w-48"
+                className="rounded-md border border-[#2b3440] bg-[#0d1117] px-3 py-2 text-sm text-[#e6edf3] focus:border-sky-500 focus:outline-none sm:w-48"
               />
               <Button size="sm" onClick={() => void handlePreview()} disabled={!amountValid || busy !== null}>
                 {busy === "preview" ? <RefreshCw className="w-4 h-4 mr-1.5 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-1.5" />}
                 Пересчитать
               </Button>
             </div>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-[#6e7681]">
               Сначала «Пересчитать» — увидите новые SL/TP и расстояние до цены. Кнопка отправки появится только после расчёта.
               {isReduce && " Остаток позиции должен остаться больше 0."}
             </p>
@@ -273,8 +273,8 @@ function ScaleVolumeModal({
           </div>
 
           {plan && before && (
-            <div className="rounded border border-zinc-700 bg-zinc-950/40 p-3">
-              <table className="w-full text-xs text-zinc-300">
+            <div className="rounded border border-[#2b3440] bg-[#0d1117]/40 p-3">
+              <table className="w-full text-xs text-[#c9d1d9]">
                 <tbody>
                   <tr>
                     <td className="pr-4">Средний вход</td>
@@ -297,7 +297,7 @@ function ScaleVolumeModal({
           )}
 
           {preview && !plan && busy === null && (
-            <div className="text-[11px] text-zinc-500">Нажмите «Пересчитать», чтобы увидеть план.</div>
+            <div className="text-[11px] text-[#6e7681]">Нажмите «Пересчитать», чтобы увидеть план.</div>
           )}
 
           {error && (
@@ -305,7 +305,7 @@ function ScaleVolumeModal({
           )}
 
           {busy === "execute" && (
-            <div className="text-[11px] text-zinc-500">Выполняется…</div>
+            <div className="text-[11px] text-[#6e7681]">Выполняется…</div>
           )}
 
           {done && (
@@ -620,9 +620,9 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
   return (
     <LivePanelErrorBoundary>
     <div className="space-y-4">
-      <div className="rounded-md border-2 border-red-600 bg-red-950/40 p-3 text-red-300">
-        <div className="font-semibold">LIVE — реальные деньги</div>
-        <div className="text-xs mt-1">
+      <div className="rounded-md border border-[#2b3440] border-l-4 border-l-red-500 bg-[#161b22] p-3 text-[#c9d1d9]">
+        <div className="font-semibold text-red-300">LIVE — реальные деньги</div>
+        <div className="text-xs mt-1 text-[#8b949e]">
           Боты по умолчанию не армированы: сначала Start, затем Arm. Объём: маржа в USD,
           позиция = маржа × плечо; либо маржа = % от СВОБОДНОГО депозита (availableBalance)
           — по умолчанию 1%. Приоритет: явный margin_usd важнее процента. Массово для всех —
@@ -640,12 +640,12 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
         </div>
       </div>
 
-      <div className="rounded-md border border-zinc-800 bg-zinc-900 p-3 text-xs">
-        <div className="font-semibold text-zinc-300">Relay (testnet → live)</div>
-        <div className="mt-1 text-zinc-400">
+      <div className="rounded-md border border-[#2b3440] bg-[#161b22] p-3 text-xs">
+        <div className="font-semibold text-[#c9d1d9]">Relay (testnet → live)</div>
+        <div className="mt-1 text-[#8b949e]">
           pending={relay?.pending ?? "—"} · consumed={relay?.consumed ?? "—"} · skipped={relay?.skipped ?? "—"}
         </div>
-        <div className="mt-1 text-zinc-400">
+        <div className="mt-1 text-[#8b949e]">
           last:{" "}
           {relay?.last
             ? `${relay.last.symbol} ${relay.last.direction} ${relay.last.preset ?? ""} @ ${String(relay.last.created_at).slice(11, 19)} (${relay.last.status ?? "pending"})`
@@ -653,12 +653,12 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
         </div>
       </div>
 
-      <div className="rounded-md border border-zinc-800 bg-zinc-900 p-3 text-xs">
-        <div className="font-semibold text-zinc-300">Глобальные лимиты позиций (все боты)</div>
-        <div className="flex flex-wrap gap-4 mt-2 text-zinc-400">
+      <div className="rounded-md border border-[#2b3440] bg-[#161b22] p-3 text-xs">
+        <div className="font-semibold text-[#c9d1d9]">Глобальные лимиты позиций (все боты)</div>
+        <div className="flex flex-wrap gap-4 mt-2 text-[#8b949e]">
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-            <span className="text-zinc-500">Max поз.: </span>
-            <span className="font-mono font-semibold text-zinc-100">{tradingStatus?.max_positions ?? "—"}</span>
+            <span className="text-[#6e7681]">Max поз.: </span>
+            <span className="font-mono font-semibold text-[#e6edf3]">{tradingStatus?.max_positions ?? "—"}</span>
             <input
               type="number"
               step="1"
@@ -667,13 +667,13 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
               value={globalMaxPos}
               onChange={e => { markDirty("maxPos", e.target.value, tradingStatus?.max_positions); setGlobalMaxPos(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter") void applyGlobalLimits(); }}
-              className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 font-mono text-xs sm:py-0.5"
+              className="w-14 rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-1 font-mono text-xs sm:py-0.5"
               title="Новое значение"
             />
           </div>
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-            <span className="text-zinc-500">Max поз. + протух.: </span>
-            <span className="font-mono font-semibold text-zinc-100">{tradingStatus?.max_positions_with_expired ?? "—"}</span>
+            <span className="text-[#6e7681]">Max поз. + протух.: </span>
+            <span className="font-mono font-semibold text-[#e6edf3]">{tradingStatus?.max_positions_with_expired ?? "—"}</span>
             <input
               type="number"
               step="1"
@@ -682,13 +682,13 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
               value={globalMaxPosWithExpired}
               onChange={e => { markDirty("maxPosWithExpired", e.target.value, tradingStatus?.max_positions_with_expired); setGlobalMaxPosWithExpired(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter") void applyGlobalLimits(); }}
-              className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 font-mono text-xs sm:py-0.5"
+              className="w-14 rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-1 font-mono text-xs sm:py-0.5"
               title="Новое значение"
             />
           </div>
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-            <span className="text-zinc-500">Max убыток по позиции, %: </span>
-            <span className="font-mono font-semibold text-zinc-100">{tradingStatus?.max_position_loss_pct ?? "—"}</span>
+            <span className="text-[#6e7681]">Max убыток по позиции, %: </span>
+            <span className="font-mono font-semibold text-[#e6edf3]">{tradingStatus?.max_position_loss_pct ?? "—"}</span>
             <input
               type="text"
               inputMode="decimal"
@@ -698,18 +698,18 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
               value={globalPositionLossPct}
               onChange={e => { markDirty("lossPct", e.target.value, tradingStatus?.max_position_loss_pct); setGlobalPositionLossPct(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter") void applyGlobalLimits(); }}
-              className="w-14 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 font-mono text-xs sm:py-0.5"
+              className="w-14 rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-1 font-mono text-xs sm:py-0.5"
               title="Убыток всей позиции (сумма всех ног цикла) в % от депозита: при достижении — принудительное закрытие. 0 = выкл."
             />
           </div>
           <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-            <span className="text-zinc-500">Макс. ног реверса (все боты): </span>
-            <span className="font-mono font-semibold text-zinc-100">{globalMaxChainLegs === "" ? "по ботам" : globalMaxChainLegs}</span>
+            <span className="text-[#6e7681]">Макс. ног реверса (все боты): </span>
+            <span className="font-mono font-semibold text-[#e6edf3]">{globalMaxChainLegs === "" ? "по ботам" : globalMaxChainLegs}</span>
             <select
               value={globalMaxChainLegs}
               onChange={e => { globalMaxChainLegsDirtyRef.current = true; setGlobalMaxChainLegs(e.target.value); }}
               onKeyDown={e => { if (e.key === "Enter") void applyGlobalMaxChainLegs(); }}
-              className="w-auto min-w-14 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 font-mono text-xs sm:py-0.5"
+              className="w-auto min-w-14 rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-1 font-mono text-xs sm:py-0.5"
               title="max_chain_legs для ВСЕХ ботов одновременно. Без перезапуска: подхватится при следующем вызове chain_max_steps(). 0 = без лимита. Пусто = у каждого бота своё значение."
             >
               <option value="">— по настройкам ботов</option>
@@ -728,7 +728,7 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
               variant="outline"
               onClick={() => void applyGlobalMaxChainLegs()}
               disabled={applyingGlobalMaxChainLegs || busy !== null}
-              className="border-zinc-700 text-zinc-200 hover:bg-zinc-800 h-7"
+              className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d] h-7"
             >
               {applyingGlobalMaxChainLegs ? "…" : "Set all"}
             </Button>
@@ -740,11 +740,11 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
             variant="outline"
             onClick={applyGlobalLimits}
             disabled={applyingGlobalLimits || busy !== null}
-            className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+            className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
           >
             {applyingGlobalLimits ? "Working..." : "Apply"}
           </Button>
-          <span className="text-zinc-500">(пишет все три значения сразу)</span>
+          <span className="text-[#6e7681]">(пишет все три значения сразу)</span>
           {savedMsg && <span className="text-xs text-green-400">{savedMsg}</span>}
           {statusError && (
             <span className="text-xs text-amber-400" title={statusError}>
@@ -752,15 +752,15 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
             </span>
           )}
           {!statusError && statusSyncedAt && (
-            <span className="text-xs text-zinc-500">синхр. {fmtKyivTime(statusSyncedAt.toISOString())}</span>
+            <span className="text-xs text-[#6e7681]">синхр. {fmtKyivTime(statusSyncedAt.toISOString())}</span>
           )}
           {error && <span className="text-xs text-red-400">{error}</span>}
         </div>
       </div>
 
       {/* Телефон/планшет: массовое протухание. На десктопе это колонка в таблице. */}
-      <div className="rounded-md border border-zinc-800 bg-zinc-900 p-3 text-xs lg:hidden">
-        <div className="font-semibold text-zinc-300">Протухание, мин · всем ботам</div>
+      <div className="rounded-md border border-[#2b3440] bg-[#161b22] p-3 text-xs lg:hidden">
+        <div className="font-semibold text-[#c9d1d9]">Протухание, мин · всем ботам</div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <input
             type="number"
@@ -772,7 +772,7 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
             value={expiredAll}
             onChange={e => { setExpiredMsg(null); setExpiredAll(e.target.value); }}
             onKeyDown={e => { if (e.key === "Enter") void applyExpiredToAll(); }}
-            className="w-20 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 font-mono text-xs"
+            className="w-20 rounded border border-[#2b3440] bg-[#161b22] px-1.5 py-1 font-mono text-xs"
             title="Время протухания позиции в минутах. Позиция старше этого времени перестаёт занимать слот max_positions и закрывается рынком при минимальном плюсе. 0 = выкл."
           />
           <Button
@@ -780,11 +780,11 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
             variant="outline"
             onClick={() => void applyExpiredToAll()}
             disabled={applyingExpiredAll || busy !== null}
-            className="border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+            className="border-[#2b3440] text-[#e6edf3] hover:bg-[#21262d]"
           >
             {applyingExpiredAll ? "Working..." : "Применить всем"}
           </Button>
-          <span className="text-zinc-500">0 = выкл.</span>
+          <span className="text-[#6e7681]">0 = выкл.</span>
           {expiredMsg && (
             <span className={expiredMsg.ok ? "text-xs text-green-400" : "text-xs text-red-400"}>
               {expiredMsg.text}
@@ -795,7 +795,7 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
 
       <div className="flex flex-wrap items-center gap-2">
         <button
-          className="w-full rounded-md bg-red-700 px-3 py-2 text-sm text-white hover:bg-red-600 disabled:opacity-50 sm:w-auto sm:py-1.5"
+          className="w-full rounded-md border border-red-500/60 bg-[#b42318] px-3 py-2 text-sm font-semibold text-white hover:bg-[#d92d20] disabled:opacity-50 sm:w-auto sm:py-1.5"
           disabled={busy !== null}
           onClick={() => {
             if (confirm("Закрыть ВСЕ позиции по рынку и остановить всех live-ботов?")) {
@@ -825,13 +825,13 @@ export default function LivePanel({ bots, onChanged }: { bots: AnyBot[]; onChang
 
 
 return (
-            <div key={b.symbol} className="rounded-lg border border-zinc-800 bg-zinc-900 p-3">
+            <div key={b.symbol} className="rounded-lg border border-[#2b3440] bg-[#161b22] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="font-mono text-base font-semibold text-zinc-100">{b.symbol}</span>
+                  <span className="font-mono text-base font-semibold text-[#e6edf3]">{b.symbol}</span>
                   <span
                     className={`rounded px-1.5 py-0.5 text-[11px] ${
-                      b.is_running ? "bg-green-900/50 text-green-300" : "bg-zinc-800 text-zinc-400"
+                      b.is_running ? "bg-green-900/50 text-green-300" : "bg-[#21262d] text-[#8b949e]"
                     }`}
                   >
                     {b.is_running ? "RUNNING" : "STOPPED"}
@@ -849,7 +849,7 @@ return (
                 </div>
                 {armed ? (
                   <button
-                    className="shrink-0 rounded border border-zinc-700 px-3 py-1.5 text-xs hover:bg-zinc-800 disabled:opacity-50"
+                    className="shrink-0 rounded border border-[#2b3440] px-3 py-1.5 text-xs hover:bg-[#21262d] disabled:opacity-50"
                     disabled={busy !== null}
                     onClick={() => void run(`disarm-${b.symbol}`, () => disarmBot(b.symbol))}
                   >
@@ -871,7 +871,7 @@ return (
                   className={`rounded border px-2 py-1 text-xs ${
                     relayOnly
                       ? "border-red-600 text-red-300 hover:bg-red-900/40"
-                      : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
+                      : "border-[#2b3440] text-[#8b949e] hover:bg-[#21262d]"
                   }`}
                   disabled={busy !== null}
                   onClick={() => void run(`relay-${b.symbol}`, () => setRelayOnly(b.symbol, !relayOnly))}
@@ -882,7 +882,7 @@ return (
                 <select
                   value={tradeModes[b.symbol] ?? b.trade_mode ?? "manual"}
                   onChange={(e) => setTradeModes((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs"
+                  className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 text-xs"
                   title="manual — входы только вручную/по relay, auto — по сигналам стратегии. Применяется по кнопке Save."
                 >
                   <option value="manual">manual</option>
@@ -891,7 +891,7 @@ return (
                 <select
                   value={chainModes[b.symbol] ?? String(b.chain_mode ?? "off")}
                   onChange={(e) => setChainModes((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs"
+                  className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 text-xs"
                   title="chain_mode: off — обычная логика; fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки (без конфиг-капа на нотионал). Применяется по кнопке Save."
                 >
                   <option value="off">off</option>
@@ -900,7 +900,7 @@ return (
                 <select
                   value={maxChainLegs[b.symbol] ?? String(b.max_chain_legs ?? 4)}
                   onChange={(e) => setMaxChainLegs((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                  className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs"
+                  className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 text-xs"
                   title="max_chain_legs: макс. число ног в реверс-цепочке (включая исходную). 1 = без реверсов, <= 0 = без лимита. Применяется по кнопке Save."
                 >
                   <option value="0">без лимита (0)</option>
@@ -927,17 +927,17 @@ return (
 
               {pos && (
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <span className="text-zinc-400">Стоп (SL):</span>
+                  <span className="text-[#8b949e]">Стоп (SL):</span>
                   <span className="font-mono text-red-300">{pos.sl_price != null ? fmtPrice(pos.sl_price) : "—"}</span>
-                  <span className="text-zinc-400">Тейк 1:</span>
+                  <span className="text-[#8b949e]">Тейк 1:</span>
                   <span className="font-mono text-emerald-300">{pos.tp1_price != null ? fmtPrice(pos.tp1_price) : "—"}</span>
-                  <span className="text-zinc-400">Тейк 2:</span>
+                  <span className="text-[#8b949e]">Тейк 2:</span>
                   <span className="font-mono text-emerald-300">{pos.tp2_price != null ? fmtPrice(pos.tp2_price) : "—"}</span>
                 </div>
               )}
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <div className="flex items-end gap-2">
-                  <span className="text-xs text-zinc-400">Реальный размер:</span>
+                  <span className="text-xs text-[#8b949e]">Реальный размер:</span>
                   <span className="font-mono text-sm text-emerald-400">${realPosUsd.toFixed(2)}</span>
                 </div>
                 <NumField
@@ -995,11 +995,11 @@ return (
         })}
       </div>
 
-      <div className="hidden overflow-x-auto rounded-md border border-zinc-800 lg:block">
+      <div className="hidden overflow-x-auto rounded-md border border-[#2b3440] lg:block">
         <table className="min-w-[1100px] text-xs">
           <thead>
-            <tr className="text-left text-zinc-500">
-              <th className="sticky left-0 z-10 bg-red-950 pr-3 pl-2">symbol</th>
+            <tr className="text-left text-[#6e7681]">
+              <th className="sticky left-0 z-10 bg-[#161b22] pr-3 pl-2">symbol</th>
               <th className="pr-3">running</th>
               <th className="pr-3">armed</th>
               <th className="pr-3">relay-only</th>
@@ -1028,10 +1028,10 @@ return (
 
 
 return (
-                <tr key={b.symbol} className="border-t border-zinc-800">
-                  <td className="sticky left-0 z-10 bg-red-950 pr-3 pl-2 font-mono">{b.symbol}</td>
+                <tr key={b.symbol} className="border-t border-[#2b3440]">
+                  <td className="sticky left-0 z-10 bg-[#161b22] pr-3 pl-2 font-mono">{b.symbol}</td>
                   <td className="pr-3">{b.is_running ? "yes" : "—"}</td>
-                  <td className={`pr-3 font-mono ${armed ? "text-red-400" : "text-zinc-500"}`}>
+                  <td className={`pr-3 font-mono ${armed ? "text-red-400" : "text-[#6e7681]"}`}>
                     {armed ? "ARMED" : "—"}
                   </td>
                   <td className="pr-3">
@@ -1039,7 +1039,7 @@ return (
                       const ro = Boolean(Number(b.relay_only ?? 0));
                       return (
                         <button
-                          className={`rounded border px-2 py-1 sm:py-0.5 ${ro ? "border-red-600 text-red-300 hover:bg-red-900/40" : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"}`}
+                          className={`rounded border px-2 py-1 sm:py-0.5 ${ro ? "border-red-600 text-red-300 hover:bg-red-900/40" : "border-[#2b3440] text-[#8b949e] hover:bg-[#21262d]"}`}
                           disabled={busy !== null}
                           onClick={() => void run(`relay-${b.symbol}`, () => setRelayOnly(b.symbol, !ro))}
                         >
@@ -1052,7 +1052,7 @@ return (
                     <select
                       value={tradeModes[b.symbol] ?? b.trade_mode ?? "manual"}
                       onChange={(e) => setTradeModes((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-1 py-1 sm:py-0.5"
+                      className="rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 sm:py-0.5"
                       title="manual — входы только вручную/по relay, auto — по сигналам стратегии. Применяется по кнопке Save."
                     >
                       <option value="manual">manual</option>
@@ -1067,7 +1067,7 @@ return (
                         <select
                           value={cm}
                           onChange={(e) => setChainModes((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                          className={`rounded border px-1 py-1 font-mono text-[11px] sm:py-0.5 ${isX2 ? "border-yellow-500 bg-yellow-900/30 text-yellow-300" : "border-zinc-700 bg-zinc-900 text-zinc-400"}`}
+                          className={`rounded border px-1 py-1 font-mono text-[11px] sm:py-0.5 ${isX2 ? "border-yellow-500 bg-yellow-900/30 text-yellow-300" : "border-[#2b3440] bg-[#161b22] text-[#8b949e]"}`}
                           title="chain_mode: off — обычная логика; fee_addon_x2 — удвоение позиции на каждом шаге реверс-цепочки. Применяется по кнопке Save."
                         >
                           <option value="off">off</option>
@@ -1080,7 +1080,7 @@ return (
                     <select
                       value={maxChainLegs[b.symbol] ?? String(b.max_chain_legs ?? 4)}
                       onChange={(e) => setMaxChainLegs((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="rounded border border-zinc-700 bg-zinc-900 px-1 py-1 sm:py-0.5 font-mono text-[11px]"
+                      className="rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 sm:py-0.5 font-mono text-[11px]"
                       title="max_chain_legs: макс. число ног реверс-цепочки"
                     >
                       <option value="0">0∞</option>
@@ -1095,10 +1095,10 @@ return (
                     <input
                       value={sizeVal}
                       onChange={(e) => setSizes((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="w-24 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 font-mono sm:py-0.5"
+                      className="w-24 rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 font-mono sm:py-0.5"
                     />
                     <button
-                      className="ml-1 rounded border border-zinc-700 px-1.5 py-1 hover:bg-zinc-800 sm:py-0.5 disabled:opacity-50"
+                      className="ml-1 rounded border border-[#2b3440] px-1.5 py-1 hover:bg-[#21262d] sm:py-0.5 disabled:opacity-50"
                       disabled={busy !== null}
                       onClick={() =>
                         void run(`size-${b.symbol}`, () =>
@@ -1110,27 +1110,27 @@ return (
                       set
                     </button>
                   </td>
-                  <td className="pr-3 text-xs font-mono text-zinc-400">
+                  <td className="pr-3 text-xs font-mono text-[#8b949e]">
                     ${realPosUsd.toFixed(2)}
                   </td>
-                  <td className={`pr-3 font-mono ${pos?.sl_price != null ? "text-red-300" : "text-zinc-600"}`} title="Стоп-лосс">
+                  <td className={`pr-3 font-mono ${pos?.sl_price != null ? "text-red-300" : "text-[#6e7681]"}`} title="Стоп-лосс">
                     {pos?.sl_price != null ? fmtPrice(pos.sl_price) : "—"}
                   </td>
-                  <td className={`pr-3 font-mono ${pos?.tp1_price != null ? "text-emerald-300" : "text-zinc-600"}`} title="Тейк-профит 1">
+                  <td className={`pr-3 font-mono ${pos?.tp1_price != null ? "text-emerald-300" : "text-[#6e7681]"}`} title="Тейк-профит 1">
                     {pos?.tp1_price != null ? fmtPrice(pos.tp1_price) : "—"}
                   </td>
-                  <td className={`pr-3 font-mono ${pos?.tp2_price != null ? "text-emerald-300" : "text-zinc-600"}`} title="Тейк-профит 2">
+                  <td className={`pr-3 font-mono ${pos?.tp2_price != null ? "text-emerald-300" : "text-[#6e7681]"}`} title="Тейк-профит 2">
                     {pos?.tp2_price != null ? fmtPrice(pos.tp2_price) : "—"}
                   </td>
                   <td className="pr-3">
                     <input
                       value={pctVal}
                       onChange={(e) => setPcts((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="w-16 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 font-mono sm:py-0.5"
+                      className="w-16 rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 font-mono sm:py-0.5"
                     />
-                    <span className="ml-0.5 text-zinc-500">%</span>
+                    <span className="ml-0.5 text-[#6e7681]">%</span>
                     <button
-                      className="ml-1 rounded border border-zinc-700 px-1.5 py-1 hover:bg-zinc-800 sm:py-0.5 disabled:opacity-50"
+                      className="ml-1 rounded border border-[#2b3440] px-1.5 py-1 hover:bg-[#21262d] sm:py-0.5 disabled:opacity-50"
                       disabled={busy !== null}
                       onClick={() =>
                         void run(`pct-${b.symbol}`, () =>
@@ -1146,10 +1146,10 @@ return (
                     <input
                       value={expiredMins[b.symbol] ?? String(b.expired_after_minutes ?? 120)}
                       onChange={(e) => setExpiredMins((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="w-16 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 font-mono sm:py-0.5"
+                      className="w-16 rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 font-mono sm:py-0.5"
                     />
                     <button
-                      className="ml-1 rounded border border-zinc-700 px-1.5 py-1 hover:bg-zinc-800 sm:py-0.5 disabled:opacity-50"
+                      className="ml-1 rounded border border-[#2b3440] px-1.5 py-1 hover:bg-[#21262d] sm:py-0.5 disabled:opacity-50"
                       disabled={busy !== null}
                       onClick={() =>
                         void run(`exp-${b.symbol}`, () =>
@@ -1164,10 +1164,10 @@ return (
                     <input
                       value={slotRelease[b.symbol] ?? String(b.slot_release_minutes ?? 360)}
                       onChange={(e) => setSlotRelease((s) => ({ ...s, [b.symbol]: e.target.value }))}
-                      className="w-16 rounded border border-zinc-700 bg-zinc-900 px-1 py-1 font-mono sm:py-0.5"
+                      className="w-16 rounded border border-[#2b3440] bg-[#161b22] px-1 py-1 font-mono sm:py-0.5"
                     />
                     <button
-                      className="ml-1 rounded border border-zinc-700 px-1.5 py-1 hover:bg-zinc-800 sm:py-0.5 disabled:opacity-50"
+                      className="ml-1 rounded border border-[#2b3440] px-1.5 py-1 hover:bg-[#21262d] sm:py-0.5 disabled:opacity-50"
                       disabled={busy !== null}
                       onClick={() =>
                         void run(`slot-${b.symbol}`, () =>
@@ -1206,7 +1206,7 @@ return (
                       </button>
                       {armed ? (
                         <button
-                          className="rounded border border-zinc-700 px-2 py-1 sm:py-0.5 hover:bg-zinc-800 disabled:opacity-50"
+                          className="rounded border border-[#2b3440] px-2 py-1 sm:py-0.5 hover:bg-[#21262d] disabled:opacity-50"
                           disabled={busy !== null}
                           onClick={() => void run(`disarm-${b.symbol}`, () => disarmBot(b.symbol))}
                         >

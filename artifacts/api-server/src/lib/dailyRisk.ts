@@ -29,6 +29,7 @@ import { and, eq, gte, sql } from "drizzle-orm";
 import { BOT_DIR, BOT_ENV } from "../botPaths";
 import { binanceRequest } from "../grid-orders-lib";
 import { fallbackDepositUsd, getWalletBalanceUsd } from "./account-balance";
+import { runtimeSettingNumber, storedBotSetting } from "./botSettings";
 import { DAILY_TZ, dayKey, dayStartUtcIso, tzOffsetMinutes } from "./dayBoundary";
 
 export { DAILY_TZ, dayKey, dayStartUtcIso, tzOffsetMinutes };
@@ -246,6 +247,8 @@ export type DailyLimitMode = "pct" | "usd";
  * от него ничего не ограничивал бы).
  */
 export function dailyLimitMode(): DailyLimitMode {
+  const stored = String(storedBotSetting(BOT_ENV, "daily_loss_mode") ?? "").trim().toLowerCase();
+  if (stored === "pct" || stored === "usd") return stored;
   const explicit = String(process.env.DAILY_LOSS_MODE || "").trim().toLowerCase();
   if (explicit === "pct" || explicit === "usd") return explicit;
   return BOT_ENV === "live" ? "pct" : "usd";
@@ -257,6 +260,8 @@ export async function resolveTotalLossPct(explicit?: number): Promise<number> {
     const n = Number(explicit);
     if (Number.isFinite(n) && n >= 0) return n;
   }
+  const storedPct = runtimeSettingNumber("daily_loss_limit_pct", Number.NaN);
+  if (Number.isFinite(storedPct) && storedPct >= 0) return storedPct;
   try {
     const rows = await db.select({ pct: botsTable.total_loss_pct }).from(botsTable);
     if (rows.length > 0) {
@@ -298,6 +303,8 @@ export async function resolvePositionLossPct(_symbol?: string): Promise<number> 
   } catch (e) {
     console.error("[dailyRisk] global max_position_loss_pct read failed:", String(e));
   }
+  const storedPct = runtimeSettingNumber("max_position_loss_pct", Number.NaN);
+  if (Number.isFinite(storedPct) && storedPct >= 0) return storedPct;
   const envPct = Number(process.env.MAX_POSITION_LOSS_PCT ?? process.env.REVERSE_CUM_LOSS_PCT ?? "0");
   if (Number.isFinite(envPct) && envPct > 0) return envPct;
   return 5;
@@ -347,7 +354,17 @@ export async function dailyRiskSnapshot(opts?: {
   // Депозит/вывод меняет капитал дня, но не является прибылью: net по-прежнему
   // считается только по реализованному/плавающему PnL.
   const effectiveBaseline = Number((baseline.balance + transfers.value).toFixed(4));
-  const configuredUsd = Number(opts?.configuredUsd ?? process.env.DAILY_LOSS_LIMIT_USD ?? 0);
+  const envConfiguredUsd = Number(
+    process.env.DAILY_LOSS_LIMIT_USD ?? process.env.LIVE_DAILY_LOSS_LIMIT_USD ?? 0,
+  );
+  const configuredUsd = Number(
+    opts?.configuredUsd !== undefined
+      ? opts.configuredUsd
+      : runtimeSettingNumber(
+        "daily_loss_limit_usd",
+        Number.isFinite(envConfiguredUsd) ? envConfiguredUsd : 0,
+      ),
+  );
 
   const realized = await todayRealizedNet(opts?.now);
   const un = await exchangeUnrealized();

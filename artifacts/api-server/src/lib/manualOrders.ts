@@ -1,6 +1,7 @@
 import { db, MANUAL_ORDERS_CREATE_SQL, MANUAL_ORDERS_MIGRATIONS, manualOrdersTable } from "@workspace/db";
 import { sql, eq } from "drizzle-orm";
 import { logger } from "./logger";
+import { runtimeSettingNumber } from "./botSettings";
 
 /**
  * Ленивое создание таблицы manual_orders. DDL — из @workspace/db, чтобы
@@ -56,7 +57,8 @@ export async function cancelPendingManualOrders(note = "cancelled"): Promise<num
  */
 export function manualOrderTtlSec(): number {
   try {
-    return Math.max(0, Number(process.env.MANUAL_ORDER_TTL_SEC ?? "0") || 0);
+    const fallback = Math.max(0, Number(process.env.MANUAL_ORDER_TTL_SEC ?? "0") || 0);
+    return Math.max(0, runtimeSettingNumber("manual_order_ttl_sec", fallback));
   } catch {
     return 0;
   }
@@ -104,7 +106,8 @@ export function manualOrderCancelAt(
  */
 export function manualLimitTtlSec(): number {
   try {
-    return Math.max(0, Number(process.env.MANUAL_LIMIT_TTL_SEC ?? "0") || 0);
+    const fallback = Math.max(0, Number(process.env.MANUAL_LIMIT_TTL_SEC ?? "0") || 0);
+    return Math.max(0, runtimeSettingNumber("manual_limit_ttl_sec", fallback));
   } catch {
     return 0;
   }

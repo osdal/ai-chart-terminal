@@ -2,8 +2,13 @@ import { Router } from "express";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { requireSettingsAuth } from "../lib/settingsAuth";
 
 const router = Router();
+
+// Старый роут ключей оставлен для совместимости, но теперь защищён тем же
+// паролем настроек, что и /api/settings/*.
+router.use(requireSettingsAuth);
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const envName = (process.env.BOT_ENV || "testnet").trim().toLowerCase();
 const envPath = path.resolve(dir, `../../../../.env.${envName}`);

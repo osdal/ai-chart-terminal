@@ -5,21 +5,22 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0" +
-" hover-elevate active-elevate-2",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#3b4656] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground border border-primary-border",
+          "border border-[#f0b90b] bg-[#f0b90b] font-semibold text-[#0d1117] shadow-none hover:border-[#d9a70a] hover:bg-[#d9a70a]",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm border-destructive-border",
+          "border border-red-500/60 bg-[#b42318] text-white shadow-none hover:border-red-400 hover:bg-[#d92d20]",
         outline:
-          "border [border-color:var(--button-outline)] shadow-xs active:shadow-none",
+          "border border-[#2b3440] bg-transparent text-[#c9d1d9] hover:border-[#3b4656] hover:bg-[#21262d] hover:text-[#e6edf3]",
         secondary:
-          "border bg-secondary text-secondary-foreground border border-secondary-border",
-        ghost: "border border-transparent",
-        link: "text-primary underline-offset-4 hover:underline",
+          "border border-[#2b3440] bg-[#21262d] text-[#e6edf3] hover:bg-[#2b3440]",
+        ghost:
+          "border border-transparent text-[#c9d1d9] hover:bg-[#21262d] hover:text-[#e6edf3]",
+        link:
+          "border border-transparent text-[#e6edf3] underline-offset-4 hover:underline",
       },
       size: {
         default: "min-h-9 px-4 py-2",

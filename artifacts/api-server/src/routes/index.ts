@@ -12,6 +12,8 @@ import liveRouter        from "./live";
 import manualOrdersRouter from "./manual-orders";
 import marketRouter      from "./market";
 import keysRouter        from "./keys";
+import licenseRouter     from "./license";
+import settingsRouter    from "./settings";
 
 const router = Router();
 
@@ -29,5 +31,7 @@ router.use("/live",         liveRouter);
 router.use("/manual-orders", manualOrdersRouter);
 router.use("/market",       marketRouter);
 router.use("/keys",         keysRouter);
+router.use("/license",      licenseRouter);
+router.use("/settings",     settingsRouter);
 
 export default router;

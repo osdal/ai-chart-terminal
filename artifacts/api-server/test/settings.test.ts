@@ -1,0 +1,579 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "settings-test-"));
+const ENV_FILE = path.join(TMP_DIR, ".env.live");
+const SITE_FILE = path.join(TMP_DIR, "site_mode.json");
+
+process.env.SETTINGS_ENV_FILE = ENV_FILE;
+process.env.SITE_MODE_FILE = SITE_FILE;
+process.env.BOT_ENV = "live";
+
+const DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3P9wAAAABJRU5ErkJggg==";
+
+function setEnv(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+test("settingsStore: маскировка, сохранение комментариев и удаление", async () => {
+  fs.writeFileSync(
+    ENV_FILE,
+    [
+      "# комментарий должен сохраниться",
+      "BOT_ENV=live",
+      "BINANCE_API_KEY=oldkey1234567890",
+      "OTHER_SETTING=keep-me",
+      "",
+    ].join("\n"),
+  );
+  setEnv("BINANCE_API_KEY", "oldkey1234567890");
+  setEnv("BINANCE_API_SECRET", "");
+  setEnv("GEMINI_API_KEY", "");
+  setEnv("GROQ_API_KEY", "old-groq-key");
+  setEnv("OPENROUTER_API_KEY", "");
+  setEnv("PAID_AI_OPENROUTER_API_KEY", "");
+  setEnv("PAID_AI_OPENROUTER_MODEL", "");
+
+  const store = await import("../src/lib/settingsStore.ts");
+
+  const apiKey = "A".repeat(24);
+  const apiSecret = "B".repeat(24);
+  store.updateEnvValues({
+    BINANCE_API_KEY: apiKey,
+    BINANCE_API_SECRET: apiSecret,
+  });
+  let text = fs.readFileSync(ENV_FILE, "utf8");
+  assert.match(text, /# комментарий должен сохраниться/);
+  assert.match(text, /^BOT_ENV=live$/m);
+  assert.match(text, /^OTHER_SETTING=keep-me$/m);
+  assert.match(text, new RegExp(`^BINANCE_API_KEY=${apiKey}$`, "m"));
+  assert.equal(fs.statSync(ENV_FILE).mode & 0o777, 0o600);
+
+  let view = store.appSettingsView();
+  assert.equal(view.binance.apiKey.configured, true);
+  assert.equal(view.binance.apiKey.mask, "…AAAA");
+  assert.equal(view.binance.apiSecret.mask, "…BBBB");
+  assert.ok(!JSON.stringify(view).includes(apiKey));
+  assert.ok(!JSON.stringify(view).includes(apiSecret));
+  assert.equal(view.paidAi.model, null);
+  assert.equal(view.paidAi.defaultModel, "google/gemini-2.5-flash");
+
+  store.markBinanceKeysChanged();
+  assert.equal(store.isBinanceKeysChanged(), true);
+  store.clearBinanceKeysChanged();
+  assert.equal(store.isBinanceKeysChanged(), false);
+
+  store.updateEnvValues({
+    GEMINI_API_KEY: "gemini-test-key-1234",
+    OPENROUTER_API_KEY: "sk-or-v1-freekey1234",
+    PAID_AI_OPENROUTER_API_KEY: "sk-or-v1-paidkey5678",
+    PAID_AI_OPENROUTER_MODEL: "openai/gpt-4o-mini",
+  });
+  view = store.appSettingsView();
+  assert.equal(view.freeAi.gemini.mask, "…1234");
+  assert.equal(view.freeAi.openrouter.mask, "…1234");
+  assert.equal(view.paidAi.openrouterKey.mask, "…5678");
+  assert.equal(view.paidAi.model, "openai/gpt-4o-mini");
+  assert.ok(!JSON.stringify(view).includes("sk-or-v1-"));
+
+  // Удаление значения очищает переменную и в .env.live, и в process.env.
+  store.updateEnvValues({ GROQ_API_KEY: "" });
+  text = fs.readFileSync(ENV_FILE, "utf8");
+  assert.match(text, /^GROQ_API_KEY=$/m);
+  assert.equal(process.env.GROQ_API_KEY, undefined);
+  view = store.appSettingsView();
+  assert.equal(view.freeAi.groq.configured, false);
+  assert.equal(view.freeAi.groq.mask, null);
+
+  assert.equal(store.validApiKey("short"), false);
+  assert.equal(store.validApiKey("valid_key-123456"), true);
+  assert.equal(store.validApiKey("key with spaces"), false);
+  assert.equal(store.validModel("-bad-model"), false);
+  assert.equal(store.validModel("google/gemini-2.5-flash"), true);
+  assert.equal(store.validModel("google/gemini-2.5-flash:free"), true);
+  assert.ok(!store.redactSecrets("Bearer sk-or-v1-abcdefghijklmnop").includes("abcdefghijklmnop"));
+});
+
+test("settingsAuth: пароль/токен, cookie-сессия и fail-closed", async () => {
+  setEnv("SETTINGS_PASSWORD", "Test-Password-123");
+  setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
+  setEnv("SETTINGS_SESSION_SECRET", undefined);
+  setEnv("SETTINGS_SESSION_TTL_SEC", undefined);
+
+  const auth = await import("../src/lib/settingsAuth.ts");
+
+  assert.equal(auth.settingsAuthConfigured(), true);
+  assert.equal(auth.verifySettingsCredential("Test-Password-123"), true);
+  assert.equal(auth.verifySettingsCredential("admin-token-abc"), true);
+  assert.equal(auth.verifySettingsCredential("wrong-password"), false);
+  assert.equal(auth.verifySettingsCredential(""), false);
+
+  const req = {
+    secure: false,
+    headers: {},
+    header: (_name: string) => undefined,
+  } as any;
+
+  const setHeaders: Record<string, string> = {};
+  const res = {
+    setHeader: (name: string, value: string) => {
+      setHeaders[name.toLowerCase()] = value;
+    },
+  } as any;
+
+  auth.issueSettingsSession(req, res);
+  const cookieHeader = setHeaders["set-cookie"];
+  assert.match(cookieHeader, /^settings_session=/);
+  assert.match(cookieHeader, /HttpOnly/);
+  assert.match(cookieHeader, /SameSite=Strict/);
+  assert.match(cookieHeader, /Path=\//);
+  assert.match(cookieHeader, /Max-Age=\d+/);
+  assert.ok(!/;\s*Secure/i.test(cookieHeader));
+
+  const cookiePair = cookieHeader.split(";")[0];
+  const authedReq = {
+    secure: false,
+    headers: { cookie: cookiePair },
+    header: () => undefined,
+  } as any;
+  assert.equal(auth.isSettingsAuthenticated(authedReq), true);
+
+  const rawCookie = decodeURIComponent(cookiePair.slice(cookiePair.indexOf("=") + 1));
+  const [exp, sig] = rawCookie.split(".");
+  const badSig = sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A");
+  const tamperedReq = {
+    secure: false,
+    headers: { cookie: `settings_session=${encodeURIComponent(`${exp}.${badSig}`)}` },
+    header: () => undefined,
+  } as any;
+  assert.equal(auth.isSettingsAuthenticated(tamperedReq), false);
+
+  const expiredReq = {
+    secure: false,
+    headers: { cookie: `settings_session=${encodeURIComponent(`1.${sig}`)}` },
+    header: () => undefined,
+  } as any;
+  assert.equal(auth.isSettingsAuthenticated(expiredReq), false);
+
+  const tokenReq = {
+    secure: false,
+    headers: {},
+    header: (name: string) => (name.toLowerCase() === "x-admin-token" ? "admin-token-abc" : undefined),
+  } as any;
+  assert.equal(auth.isSettingsAuthenticated(tokenReq), true);
+
+  const httpsHeaders: Record<string, string> = {};
+  const httpsRes = {
+    setHeader: (name: string, value: string) => {
+      httpsHeaders[name.toLowerCase()] = value;
+    },
+  } as any;
+  auth.issueSettingsSession({ secure: true, headers: {}, header: () => undefined } as any, httpsRes);
+  assert.match(httpsHeaders["set-cookie"], /;\s*Secure/);
+
+  function mockRes() {
+    const out: any = { statusCode: 200, body: null };
+    out.status = (code: number) => {
+      out.statusCode = code;
+      return out;
+    };
+    out.json = (body: unknown) => {
+      out.body = body;
+      return out;
+    };
+    return out;
+  }
+
+  setEnv("SETTINGS_PASSWORD", "");
+  setEnv("SETTINGS_ADMIN_TOKEN", "");
+  try {
+    let nextCalled = false;
+    const notConfigured = mockRes();
+    auth.requireSettingsAuth(
+      { secure: false, headers: {}, header: () => undefined } as any,
+      notConfigured,
+      () => {
+        nextCalled = true;
+      },
+    );
+    assert.equal(notConfigured.statusCode, 503);
+    assert.equal(notConfigured.body.code, "settings_not_configured");
+    assert.equal(nextCalled, false);
+  } finally {
+    setEnv("SETTINGS_PASSWORD", "Test-Password-123");
+    setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
+  }
+
+  let unauthNext = false;
+  const unauthRes = mockRes();
+  auth.requireSettingsAuth(
+    { secure: false, headers: {}, header: () => undefined } as any,
+    unauthRes,
+    () => {
+      unauthNext = true;
+    },
+  );
+  assert.equal(unauthRes.statusCode, 401);
+  assert.equal(unauthRes.body.code, "settings_auth_required");
+  assert.equal(unauthNext, false);
+
+  let okNext = false;
+  auth.requireSettingsAuth(authedReq, mockRes(), () => {
+    okNext = true;
+  });
+  assert.equal(okNext, true);
+});
+
+test("режим сайта FREE/PRO и статус hostedSite", async () => {
+  fs.rmSync(SITE_FILE, { force: true });
+  const siteMode = await import("../src/lib/siteMode.ts");
+  const license = await import("../src/lib/license.ts");
+
+  assert.equal(siteMode.hostedSiteModeAvailable(), true);
+  assert.equal(siteMode.getSiteMode(), "free");
+
+  let status = license.licenseStatus();
+  assert.equal(status.hostedSite, true);
+  assert.equal(status.edition, "free");
+  assert.equal(status.maxActivePairs, 1);
+  assert.equal(status.canStartNewEntries, true);
+  assert.equal(status.manageUrl, "/settings");
+
+  assert.equal(siteMode.setSiteMode("pro"), "pro");
+  assert.equal(siteMode.getSiteMode(), "pro");
+  assert.equal(fs.statSync(SITE_FILE).mode & 0o777, 0o600);
+  status = license.licenseStatus();
+  assert.equal(status.edition, "pro");
+  assert.equal(status.licensed, true);
+  assert.equal(status.maxActivePairs, 66);
+  assert.equal(status.canStartNewEntries, true);
+
+  assert.equal(siteMode.setSiteMode("free"), "free");
+  status = license.licenseStatus();
+  assert.equal(status.edition, "free");
+  assert.equal(status.maxActivePairs, 1);
+});
+
+test("платный AI: только в PRO, ключ только серверный, модель из настроек", async () => {
+  const siteMode = await import("../src/lib/siteMode.ts");
+  const manualAi = await import("../src/lib/manualAi.ts");
+
+  setEnv("PAID_AI_OPENROUTER_API_KEY", "");
+  setEnv("PAID_AI_OPENROUTER_MODEL", "test/paid-model");
+
+  const noFetch = (async () => {
+    throw new Error("fetch не должен вызываться");
+  }) as typeof fetch;
+
+  siteMode.setSiteMode("free");
+  try {
+    await assert.rejects(
+      () =>
+        manualAi.analyzeManualOrderImage(
+          {
+            prompt: "разбери график",
+            imageDataUrl: DATA_URL,
+            provider: "openrouter_paid",
+          },
+          noFetch,
+        ),
+      (e: unknown) => e instanceof manualAi.ManualAiError && e.status === 403,
+    );
+
+    assert.equal(manualAi.resolveManualAiProvider("openrouter_paid"), "openrouter_paid");
+    assert.equal(manualAi.manualAiPaidAvailable(), false);
+
+    siteMode.setSiteMode("pro");
+    assert.equal(manualAi.manualAiPaidAvailable(), true);
+
+    await assert.rejects(
+      () =>
+        manualAi.analyzeManualOrderImage(
+          {
+            prompt: "разбери график",
+            imageDataUrl: DATA_URL,
+            provider: "openrouter_paid",
+          },
+          noFetch,
+        ),
+      (e: unknown) =>
+        e instanceof manualAi.ManualAiError &&
+        e.status === 400 &&
+        /PAID_AI_OPENROUTER_API_KEY/.test(e.message),
+    );
+
+    setEnv("PAID_AI_OPENROUTER_API_KEY", "server-paid-key-123");
+    let capturedUrl = "";
+    let capturedInit: RequestInit | undefined;
+    const fetchMock = (async (url: string | URL | Request, init?: RequestInit) => {
+      capturedUrl = String(url);
+      capturedInit = init;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: "{\"direction\":\"WAIT\"}" }, finish_reason: "stop" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const result = await manualAi.analyzeManualOrderImage(
+      {
+        prompt: "разбери график",
+        imageDataUrl: DATA_URL,
+        provider: "openrouter_paid",
+        // Браузер не должен уметь подменить платный ключ.
+        apiKey: "browser-key-should-be-ignored",
+      },
+      fetchMock,
+    );
+    assert.equal(result.provider, "openrouter_paid");
+    assert.equal(result.model, "test/paid-model");
+    assert.equal(result.text, "{\"direction\":\"WAIT\"}");
+    assert.match(capturedUrl, /openrouter\.ai\/api\/v1\/chat\/completions$/);
+    const headers = capturedInit?.headers as Record<string, string>;
+    assert.equal(headers.Authorization, "Bearer server-paid-key-123");
+    const body = JSON.parse(String(capturedInit?.body));
+    assert.equal(body.model, "test/paid-model");
+    assert.ok(!JSON.stringify(capturedInit).includes("browser-key-should-be-ignored"));
+
+    setEnv("PAID_AI_OPENROUTER_MODEL", undefined);
+    assert.equal(manualAi.manualAiDefaultModel("openrouter_paid"), "google/gemini-2.5-flash");
+  } finally {
+    siteMode.setSiteMode("free");
+  }
+});
+
+test("HTTP /api/settings: защита, маскировка, ключи и переключатель режима", async () => {
+  setEnv("SETTINGS_PASSWORD", "Test-Password-123");
+  setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
+  setEnv("SETTINGS_SESSION_SECRET", undefined);
+  setEnv("SETTINGS_SESSION_TTL_SEC", undefined);
+  setEnv("BINANCE_API_KEY", "");
+  setEnv("BINANCE_API_SECRET", "");
+  setEnv("GEMINI_API_KEY", "");
+  setEnv("PAID_AI_OPENROUTER_API_KEY", "");
+  setEnv("PAID_AI_OPENROUTER_MODEL", "");
+  fs.writeFileSync(ENV_FILE, "BOT_ENV=live\n");
+  fs.rmSync(SITE_FILE, { force: true });
+
+  const express = (await import("express")).default;
+  const settingsRouter = (await import("../src/routes/settings.ts")).default;
+  const licenseRouter = (await import("../src/routes/license.ts")).default;
+
+  const app = express();
+  app.use(express.json());
+  app.use("/api/settings", settingsRouter);
+  app.use("/api/license", licenseRouter);
+
+  const server = await new Promise<any>((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const address = server.address();
+  const base = `http://127.0.0.1:${address.port}`;
+
+  async function request(
+    urlPath: string,
+    init: RequestInit = {},
+  ): Promise<{ status: number; body: any; headers: Headers; text: string }> {
+    const r = await fetch(`${base}${urlPath}`, init);
+    const text = await r.text();
+    let body: any = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+    return { status: r.status, body, headers: r.headers, text };
+  }
+
+  try {
+    let r = await request("/api/settings/session");
+    assert.equal(r.status, 200);
+    assert.equal(r.body.configured, true);
+    assert.equal(r.body.authenticated, false);
+    assert.equal(r.body.hostedSite, true);
+
+    r = await request("/api/settings");
+    assert.equal(r.status, 401);
+    assert.equal(r.body.code, "settings_auth_required");
+
+    r = await request("/api/settings", { headers: { "x-admin-token": "admin-token-abc" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.hostedSite, true);
+    assert.equal(r.body.mode.canSwitch, true);
+
+    // JSON-only и rate-limit.
+    r = await request("/api/settings/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
+      body: JSON.stringify({ password: "wrong" }),
+    });
+    assert.equal(r.status, 401);
+
+    for (let i = 0; i < 7; i += 1) {
+      const fail = await request("/api/settings/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
+        body: JSON.stringify({ password: "wrong" }),
+      });
+      assert.equal(fail.status, 401);
+    }
+    const blocked = await request("/api/settings/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
+      body: JSON.stringify({ password: "Test-Password-123" }),
+    });
+    assert.equal(blocked.status, 429);
+
+    r = await request("/api/settings/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.78" },
+      body: JSON.stringify({ password: "Test-Password-123" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    const setCookie = r.headers.get("set-cookie") || "";
+    assert.match(setCookie, /settings_session=/);
+    assert.match(setCookie, /HttpOnly/);
+    assert.match(setCookie, /SameSite=Strict/);
+    const cookie = setCookie.split(";")[0];
+
+    const authHeaders = { Cookie: cookie, "Content-Type": "application/json" };
+
+    r = await request("/api/settings", { headers: { Cookie: cookie } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.mode.edition, "free");
+    assert.equal(r.body.mode.maxActivePairs, 1);
+    assert.equal(r.body.binance.apiKey.configured, false);
+
+    // PUT требует JSON.
+    r = await request("/api/settings/binance", {
+      method: "PUT",
+      headers: { Cookie: cookie, "Content-Type": "text/plain" },
+      body: "apiKey=x",
+    });
+    assert.equal(r.status, 415);
+
+    // Невалидные ключи отклоняются.
+    r = await request("/api/settings/binance", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ apiKey: "short", apiSecret: "short" }),
+    });
+    assert.equal(r.status, 400);
+
+    const rawBinanceKey = "ABCDEFGHIJKLMNOPQRST1234";
+    const rawBinanceSecret = "SECRETSECRETSECRET1234";
+    r = await request("/api/settings/binance", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ apiKey: rawBinanceKey, apiSecret: rawBinanceSecret }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.binance.apiKey.configured, true);
+    assert.equal(r.body.binance.apiKey.mask, "…1234");
+    assert.equal(r.body.binance.apiSecret.mask, "…1234");
+    assert.equal(r.body.binance.keysChanged, true);
+    assert.ok(!r.text.includes(rawBinanceKey));
+    assert.ok(!r.text.includes(rawBinanceSecret));
+    assert.match(fs.readFileSync(ENV_FILE, "utf8"), new RegExp(`^BINANCE_API_KEY=${rawBinanceKey}$`, "m"));
+
+    r = await request("/api/settings/binance", {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.binance.apiKey.configured, false);
+
+    // AI-ключи: неизвестное поле 404, валидация 400, сохранение/удаление.
+    r = await request("/api/settings/ai/unknown", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: "x" }),
+    });
+    assert.equal(r.status, 404);
+
+    r = await request("/api/settings/ai/gemini", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: "bad key with spaces" }),
+    });
+    assert.equal(r.status, 400);
+
+    const rawGemini = "GeminiKey_Test_1234";
+    r = await request("/api/settings/ai/gemini", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: rawGemini }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.freeAi.gemini.mask, "…1234");
+    assert.ok(!r.text.includes(rawGemini));
+
+    r = await request("/api/settings/ai/paid_model", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: "openai/gpt-4o-mini" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.paidAi.model, "openai/gpt-4o-mini");
+
+    r = await request("/api/settings/ai/gemini", {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.freeAi.gemini.configured, false);
+
+    // Переключение Free/PRO сразу отражается в /api/license/status.
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ edition: "pro" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    assert.equal(r.body.mode.edition, "pro");
+    assert.equal(r.body.mode.maxActivePairs, 66);
+    let lic = await request("/api/license/status");
+    assert.equal(lic.body.edition, "pro");
+    assert.equal(lic.body.maxActivePairs, 66);
+
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ edition: "free" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.mode.edition, "free");
+    assert.equal(r.body.mode.maxActivePairs, 1);
+    lic = await request("/api/license/status");
+    assert.equal(lic.body.edition, "free");
+    assert.equal(lic.body.maxActivePairs, 1);
+
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ edition: "gold" }),
+    });
+    assert.equal(r.status, 400);
+
+    // Logout очищает cookie на клиенте.
+    r = await request("/api/settings/logout", {
+      method: "POST",
+      headers: authHeaders,
+      body: "{}",
+    });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("set-cookie") || "", /Max-Age=0/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(ENV_FILE, { force: true });
+    fs.rmSync(SITE_FILE, { force: true });
+  }
+});

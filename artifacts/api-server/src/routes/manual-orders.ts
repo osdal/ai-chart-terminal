@@ -15,6 +15,7 @@ import {
 import { startBotProcess } from "./bots";
 import { logger } from "../lib/logger";
 import { analyzeManualOrderImage, ManualAiError } from "../lib/manualAi";
+import { licenseBlockMessage, licenseStatus } from "../lib/license";
 
 const router = Router();
 
@@ -88,6 +89,12 @@ function serializeOrder(row: typeof manualOrdersTable.$inferSelect) {
 router.post("/", async (req, res) => {
   try {
     await ensureManualOrdersTable();
+    // Истёкшая/отозванная лицензия PRO блокирует новые входы, но не отмену
+    // существующих заявок и не управление открытыми позициями.
+    const lic = licenseStatus();
+    if (!lic.canStartNewEntries) {
+      return res.status(403).json({ ok: false, error: licenseBlockMessage(lic) });
+    }
     const b = req.body || {};
     const symbol = String(b.symbol ?? "").trim().toUpperCase();
     if (!/^[A-Z0-9]{4,30}$/.test(symbol)) {
@@ -303,6 +310,11 @@ router.post("/ai-analyze", async (req, res) => {
 router.post("/claim", async (req, res) => {
   try {
     await ensureManualOrdersTable();
+    // При неактивной лицензии бот не забирает новые заявки, но уже открытые
+    // позиции и их сопровождение продолжают работать.
+    if (!licenseStatus().canStartNewEntries) {
+      return res.json({ ok: true, order: null });
+    }
     const symbol = String(req.body?.symbol ?? "").trim().toUpperCase();
     if (!symbol) {
       return res.status(400).json({ ok: false, error: "symbol required" });

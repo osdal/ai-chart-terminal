@@ -69,7 +69,7 @@ function atrCls(regime: MarketIndicator["atr_regime"]) {
   if (regime === "LOW") return "bg-sky-500/15 text-sky-300 border-sky-500/40";
   if (regime === "MID") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
   if (regime === "HIGH") return "bg-amber-500/15 text-amber-300 border-amber-500/40";
-  return "bg-zinc-800 text-zinc-400 border-zinc-700";
+  return "bg-[#21262d] text-[#8b949e] border-[#2b3440]";
 }
 
 
@@ -141,12 +141,12 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
   }, null);
 
   return (
-    <Card className="border border-zinc-800 bg-zinc-900 text-white">
+    <Card className="border border-[#2b3440] bg-[#161b22] text-white">
       <CardHeader className="pb-2">
-        <CardTitle className="flex flex-wrap items-center gap-2 text-base text-zinc-200">
+        <CardTitle className="flex flex-wrap items-center gap-2 text-base text-[#e6edf3]">
           <Sparkles className="h-4 w-4 text-amber-300" />
           Рекомендации по символам
-          <span className="text-xs font-normal text-zinc-500">
+          <span className="text-xs font-normal text-[#6e7681]">
             справочно · торговая логика ботов не изменяется
           </span>
         </CardTitle>
@@ -162,9 +162,9 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
           <span className="rounded-full border border-red-500/40 bg-red-500/15 px-2 py-0.5 text-red-300">
             слабое: {weak}
           </span>
-          <span className="text-zinc-500">всего: {rows.length}</span>
+          <span className="text-[#6e7681]">всего: {rows.length}</span>
           {updatedAt && (
-            <span className="text-zinc-600">
+            <span className="text-[#6e7681]">
               обновлено: {new Date(updatedAt).toLocaleTimeString("ru-RU")}
             </span>
           )}
@@ -172,12 +172,12 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="flex items-center gap-1 text-zinc-400">
+            <label className="flex items-center gap-1 text-[#8b949e]">
               Сортировка:
               <select
                 value={sortKey}
                 onChange={(e) => setSortKey(e.target.value as SortKey)}
-                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
               >
                 <option value="score">по баллу (убывание)</option>
                 <option value="atr">по ATR% (убывание)</option>
@@ -186,12 +186,12 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                 <option value="symbol">по символу (А–Я)</option>
               </select>
             </label>
-            <label className="flex items-center gap-1 text-zinc-400">
+            <label className="flex items-center gap-1 text-[#8b949e]">
               Фильтр:
               <select
                 value={filter}
                 onChange={(e) => setFilter(e.target.value as FilterKey)}
-                className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-500"
+                className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-1 text-[#e6edf3] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
               >
                 <option value="all">все</option>
                 <option value="running">запущенные боты</option>
@@ -201,54 +201,54 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
               </select>
             </label>
           </div>
-          <div className="text-xs text-zinc-500">
+          <div className="text-xs text-[#6e7681]">
             ATR14%, ход 12ч и чистота — по закрытым 4h klines, кэш ~2 мин
           </div>
         </div>
 
         {loading && rows.length === 0 ? (
-          <div className="py-10 text-center text-sm text-zinc-500">Загрузка индикаторов…</div>
+          <div className="py-10 text-center text-sm text-[#6e7681]">Загрузка индикаторов…</div>
         ) : rows.length === 0 ? (
-          <div className="py-10 text-center text-sm text-zinc-500">Нет данных для отображения.</div>
+          <div className="py-10 text-center text-sm text-[#6e7681]">Нет данных для отображения.</div>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-zinc-800">
+          <div className="overflow-x-auto rounded-lg border border-[#2b3440]">
             <Table>
               <TableHeader>
-                <TableRow className="border-zinc-800 hover:bg-transparent">
-                  <TableHead className="w-8 text-zinc-500">#</TableHead>
-                  <TableHead className="text-zinc-400">Символ</TableHead>
-                  <TableHead className="text-zinc-400">Балл</TableHead>
-                  <TableHead className="text-right text-zinc-400">Цена</TableHead>
-                  <TableHead className="text-right text-zinc-400">ATR 14</TableHead>
-                  <TableHead className="text-right text-zinc-400">EMA20</TableHead>
-                  <TableHead className="text-right text-zinc-400">Цена / EMA20</TableHead>
-                  <TableHead className="text-right text-zinc-400">Ход 12ч</TableHead>
-                  <TableHead className="text-zinc-400">Бот</TableHead>
-                  <TableHead className="text-zinc-400">Позиция</TableHead>
-                  <TableHead className="text-zinc-400">Управление</TableHead>
+                <TableRow className="border-[#2b3440] hover:bg-transparent">
+                  <TableHead className="w-8 text-[#6e7681]">#</TableHead>
+                  <TableHead className="text-[#8b949e]">Символ</TableHead>
+                  <TableHead className="text-[#8b949e]">Балл</TableHead>
+                  <TableHead className="text-right text-[#8b949e]">Цена</TableHead>
+                  <TableHead className="text-right text-[#8b949e]">ATR 14</TableHead>
+                  <TableHead className="text-right text-[#8b949e]">EMA20</TableHead>
+                  <TableHead className="text-right text-[#8b949e]">Цена / EMA20</TableHead>
+                  <TableHead className="text-right text-[#8b949e]">Ход 12ч</TableHead>
+                  <TableHead className="text-[#8b949e]">Бот</TableHead>
+                  <TableHead className="text-[#8b949e]">Позиция</TableHead>
+                  <TableHead className="text-[#8b949e]">Управление</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map(({ ind, bot, score }, idx) => {
                   const v = score != null ? verdict(score) : null;
                   return (
-                    <TableRow key={`${ind.symbol}-${ind.timeframe}`} className="border-zinc-800">
-                      <TableCell className="text-xs text-zinc-600">{idx + 1}</TableCell>
+                    <TableRow key={`${ind.symbol}-${ind.timeframe}`} className="border-[#2b3440]">
+                      <TableCell className="text-xs text-[#6e7681]">{idx + 1}</TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => onOpenManual?.(ind.symbol)}
-                            className="rounded px-1 py-0.5 -mx-1 font-semibold text-zinc-100 transition hover:bg-zinc-800 hover:text-sky-300"
+                            className="rounded px-1 py-0.5 -mx-1 font-semibold text-[#e6edf3] transition hover:bg-[#21262d] hover:text-sky-300"
                             title={onOpenManual ? "Открыть график и ручной одноразовый вход" : undefined}
                           >
                             {ind.symbol}
                           </button>
-                          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                          <span className="rounded bg-[#21262d] px-1.5 py-0.5 text-[10px] text-[#8b949e]">
                             {ind.timeframe}
                           </span>
                           {bot && (
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] ${bot.mode === "live" ? "bg-red-500/15 text-red-300" : "bg-zinc-800 text-zinc-400"}`}>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] ${bot.mode === "live" ? "bg-red-500/15 text-red-300" : "bg-[#21262d] text-[#8b949e]"}`}>
                               {bot.mode.toUpperCase()}
                             </span>
                           )}
@@ -267,12 +267,12 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-right font-mono text-zinc-300">
+                      <TableCell className="text-right font-mono text-[#c9d1d9]">
                         ${fmtPrice(ind.price)}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <span className="font-mono text-zinc-200">
+                          <span className="font-mono text-[#e6edf3]">
                             {ind.atr_pct != null ? `${ind.atr_pct.toFixed(2)}%` : "—"}
                           </span>
                           <span className={`rounded border px-1.5 py-0.5 text-[10px] ${atrCls(ind.atr_regime)}`}>
@@ -280,16 +280,16 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                           </span>
                         </div>
                         {ind.atr_percentile != null && (
-                          <div className="text-[10px] text-zinc-500">
+                          <div className="text-[10px] text-[#6e7681]">
                             перцентиль {(ind.atr_percentile * 100).toFixed(0)}%
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-zinc-300">
+                      <TableCell className="text-right font-mono text-[#c9d1d9]">
                         ${fmtPrice(ind.ema20)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <span className={`font-mono ${ind.ema_dev_pct == null ? "text-zinc-500" : ind.ema_dev_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                        <span className={`font-mono ${ind.ema_dev_pct == null ? "text-[#6e7681]" : ind.ema_dev_pct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                           {fmtPct(ind.ema_dev_pct)}
                         </span>
                       </TableCell>
@@ -298,7 +298,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                           <span
                             className={`font-mono ${
                               ind.move_pct == null
-                                ? "text-zinc-500"
+                                ? "text-[#6e7681]"
                                 : ind.move_pct >= 0
                                   ? "text-emerald-400"
                                   : "text-red-400"
@@ -306,7 +306,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                           >
                             {fmtPct(ind.move_pct)}
                           </span>
-                          <span className="text-[10px] text-zinc-500">
+                          <span className="text-[10px] text-[#6e7681]">
                             {ind.move_atr != null ? `${ind.move_atr.toFixed(2)}× ATR` : "—"}
                             {ind.move_efficiency != null
                               ? ` · чистота ${Math.round(ind.move_efficiency * 100)}%`
@@ -317,7 +317,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                       <TableCell>
                         {bot ? (
                           <div className="flex flex-col gap-0.5">
-                            <span className={bot.is_running ? "text-emerald-300" : "text-zinc-500"}>
+                            <span className={bot.is_running ? "text-emerald-300" : "text-[#6e7681]"}>
                               {bot.is_running ? "● RUNNING" : "○ STOPPED"}
                             </span>
                             {bot.is_running && bot.stop_requested && (
@@ -325,7 +325,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                             )}
                           </div>
                         ) : (
-                          <span className="text-zinc-600">нет в bots</span>
+                          <span className="text-[#6e7681]">нет в bots</span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -334,7 +334,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                             {bot.position.direction}
                           </Badge>
                         ) : (
-                          <span className="text-zinc-600">—</span>
+                          <span className="text-[#6e7681]">—</span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -363,7 +363,7 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
                             )}
                           </div>
                         ) : (
-                          <span className="text-zinc-600 text-xs">—</span>
+                          <span className="text-[#6e7681] text-xs">—</span>
                         )}
                       </TableCell>
                     </TableRow>
@@ -374,15 +374,15 @@ export default function RecommendationsTab({ indicators, bots, loading, onChange
           </div>
         )}
 
-        <details className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-400">
-          <summary className="cursor-pointer text-zinc-300">Как считается балл (0–100)</summary>
+        <details className="rounded-lg border border-[#2b3440] bg-[#0d1117]/40 px-3 py-2 text-xs text-[#8b949e]">
+          <summary className="cursor-pointer text-[#c9d1d9]">Как считается балл (0–100)</summary>
           <div className="mt-2 space-y-1">
             <div>• балл = 100 × сила × чистота, где считается только последние 12 часов (3 закрытых 4h-бара);</div>
             <div>• сила = |ход за 12ч| / ATR: ход на 1 ATR и больше = максимум; ATR — знаменатель «шума», а не бонус за волатильность;</div>
             <div>• чистота = |итоговый ход| / сумма всех движений внутри окна (0..1): 100% = без откатов, низкая = пила;</div>
             <div>• наклон EMA20 за 40 часов больше не участвует: он держал балл высоким ещё 1–2 дня после окончания движения;</div>
             <div>• состояние бота (запущен/остановлен, позиция) в балл не входит;</div>
-            <div className="pt-1 text-zinc-500">
+            <div className="pt-1 text-[#6e7681]">
               Это рекомендательная эвристика для сортировки, а не сигнал к входу. Она не влияет на решения ботов.
             </div>
           </div>

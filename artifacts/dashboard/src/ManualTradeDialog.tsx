@@ -22,6 +22,7 @@ import {
   createManualOrder,
   fetchBot,
   fetchManualOrder,
+  fetchManualOrderDefaults,
   fetchMarketCandles,
   fetchTickerPrice,
   fetchTrades,
@@ -62,7 +63,12 @@ const AI_API_PROVIDER_INFO: Record<ManualAiProvider, { label: string; defaultMod
   gemini: { label: "Gemini (Google AI Studio)", defaultModel: "gemini-flash-lite-latest" },
   openrouter: { label: "OpenRouter (free vision)", defaultModel: "google/gemma-3-27b-it:free" },
   groq: { label: "Groq (vision)", defaultModel: "meta-llama/llama-4-scout-17b-16e-instruct" },
+  // Платный OpenRouter: ключ и модель задаются на странице /settings,
+  // пустой defaultModel означает «взять модель из настроек сервера».
+  openrouter_paid: { label: "OpenRouter PRO (платный, по подписке)", defaultModel: "" },
 };
+
+const MANUAL_AI_FREE_PROVIDERS: ManualAiProvider[] = ["gemini", "openrouter", "groq"];
 
 interface ManualAiApiSettings {
   provider: ManualAiProvider;
@@ -84,14 +90,16 @@ function loadManualAiApiSettings(): ManualAiApiSettings {
     const provider = parsed.provider === "gemini"
       || parsed.provider === "openrouter"
       || parsed.provider === "groq"
+      || parsed.provider === "openrouter_paid"
       ? parsed.provider
       : fallback.provider;
+    const storedModel = typeof parsed.model === "string" && parsed.model.trim()
+      ? parsed.model
+      : AI_API_PROVIDER_INFO[provider].defaultModel;
     return {
       provider,
-      model: typeof parsed.model === "string" && parsed.model.trim()
-        ? parsed.model
-        : AI_API_PROVIDER_INFO[provider].defaultModel,
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+      model: provider === "openrouter_paid" ? "" : storedModel,
+      apiKey: provider === "openrouter_paid" ? "" : (typeof parsed.apiKey === "string" ? parsed.apiKey : ""),
     };
   } catch {
     return fallback;
@@ -196,7 +204,7 @@ function parsePositive(raw: string): number | null {
 
 function trendStrengthInfo(adx: number | null): { label: string; cls: string } {
   if (adx == null || !Number.isFinite(adx)) {
-    return { label: "нет данных", cls: "border-zinc-700 bg-zinc-800 text-zinc-400" };
+    return { label: "нет данных", cls: "border-[#2b3440] bg-[#21262d] text-[#8b949e]" };
   }
   if (adx >= 40) {
     return { label: "очень сильный тренд", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" };
@@ -207,7 +215,7 @@ function trendStrengthInfo(adx: number | null): { label: string; cls: string } {
   if (adx >= 20) {
     return { label: "формирующийся тренд", cls: "border-amber-500/40 bg-amber-500/15 text-amber-300" };
   }
-  return { label: "слабый тренд / флэт", cls: "border-zinc-700 bg-zinc-800 text-zinc-400" };
+  return { label: "слабый тренд / флэт", cls: "border-[#2b3440] bg-[#21262d] text-[#8b949e]" };
 }
 
 function friendlyError(e: unknown): string {
@@ -675,6 +683,18 @@ function savedNum(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
 }
 
+function savedManualUiHasField(symbol: string, field: "volume" | "slPct" | "tpPct"): boolean {
+  try {
+    const raw = storageGet(MANUAL_UI_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || parsed.symbol !== symbol) return false;
+    return typeof parsed[field] === "string" && String(parsed[field]).trim() !== "";
+  } catch {
+    return false;
+  }
+}
+
 function loadManualUi(symbol: string): SavedManualUi | null {
   try {
     const raw = storageGet(MANUAL_UI_KEY);
@@ -1007,7 +1027,7 @@ function CandleChart({
 
   if (!geom || visible.length === 0) {
     return (
-      <div className={fullscreen ? "flex min-h-0 flex-1 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-sm text-zinc-500" : "flex h-[300px] items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-sm text-zinc-500"}>
+      <div className={fullscreen ? "flex min-h-0 flex-1 items-center justify-center rounded-lg border border-[#2b3440] bg-[#0d1117] text-sm text-[#6e7681]" : "flex h-[300px] items-center justify-center rounded-lg border border-[#2b3440] bg-[#0d1117] text-sm text-[#6e7681]"}>
         Нет свечей для отображения
       </div>
     );
@@ -1061,20 +1081,20 @@ function CandleChart({
 
   return (
     <div className={fullscreen ? "flex min-h-0 flex-1 flex-col" : undefined}>
-      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400">
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#8b949e]">
         {currentPrice != null && (
-          <span className="inline-flex items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-zinc-900">
+          <span className="inline-flex items-center gap-1 rounded bg-[#e6edf3] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#0d1117]">
             Текущая цена: ${fmtPrice(currentPrice)}
           </span>
         )}
         <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-sky-400" />EMA20</span>
         <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-fuchsia-400" />EMA50</span>
         <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-amber-400" />BB(20,2)</span>
-        <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-zinc-400" />BB middle</span>
+        <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-[#8b949e]" />BB middle</span>
         {cancelPrice != null && (
           <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-orange-400" />Отмена (цена отмены)</span>
         )}
-        <span className="ml-auto font-mono text-zinc-300">
+        <span className="ml-auto font-mono text-[#c9d1d9]">
           {active ? (
             <>
               O {fmtPrice(active.open)} · H {fmtPrice(active.high)} · L {fmtPrice(active.low)} · C {fmtPrice(active.close)} · V {Math.round(active.volume).toLocaleString("ru-RU")}
@@ -1085,7 +1105,7 @@ function CandleChart({
           ) : "—"}
         </span>
       </div>
-      <div className={fullscreen ? "min-h-0 flex-1 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950" : "overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950"}>
+      <div className={fullscreen ? "min-h-0 flex-1 overflow-hidden rounded-lg border border-[#2b3440] bg-[#0d1117]" : "overflow-hidden rounded-lg border border-[#2b3440] bg-[#0d1117]"}>
         <svg
           ref={(el) => {
             svgRef.current = el;
@@ -1357,12 +1377,13 @@ function CandleChart({
 interface Props {
   symbol: string;
   modeEnabled: boolean;
+  paidAiAvailable?: boolean;
   onClose: () => void;
   onOpened?: () => void;
   initialOrder?: ManualOrder | null;
 }
 
-export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpened, initialOrder }: Props) {
+export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable = false, onClose, onOpened, initialOrder }: Props) {
   const restoredUiRef = useRef<SavedManualUi | null | undefined>(undefined);
   if (restoredUiRef.current === undefined) restoredUiRef.current = loadManualUi(symbol);
   const restoredUi = restoredUiRef.current;
@@ -1410,6 +1431,47 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
   const [volume, setVolume] = useState(ui?.volume ?? String(DEFAULT_VOLUME_USD));
   const [slPct, setSlPct] = useState(ui?.slPct ?? String(DEFAULT_SL_PCT));
   const [tpPct, setTpPct] = useState(ui?.tpPct ?? String(DEFAULT_TP_PCT));
+  // Дефолты окна ручной заявки задаются на /settings и подтягиваются публичным
+  // API. Пока ответ не пришёл (или при сбое) действуют встроенные значения.
+  const manualDefaultsRef = useRef({ volumeUsd: DEFAULT_VOLUME_USD, slPct: DEFAULT_SL_PCT, tpPct: DEFAULT_TP_PCT });
+  useEffect(() => {
+    let cancelled = false;
+    const hasSavedVolume = savedManualUiHasField(symbol, "volume");
+    const hasSavedSl = savedManualUiHasField(symbol, "slPct");
+    const hasSavedTp = savedManualUiHasField(symbol, "tpPct");
+    void fetchManualOrderDefaults()
+      .then((d) => {
+        if (cancelled) return;
+        const next = {
+          volumeUsd: Number.isFinite(Number(d.volumeUsd)) && Number(d.volumeUsd) > 0
+            ? Number(d.volumeUsd)
+            : DEFAULT_VOLUME_USD,
+          slPct: Number.isFinite(Number(d.slPct)) && Number(d.slPct) > 0
+            ? Number(d.slPct)
+            : DEFAULT_SL_PCT,
+          tpPct: Number.isFinite(Number(d.tpPct)) && Number(d.tpPct) > 0
+            ? Number(d.tpPct)
+            : DEFAULT_TP_PCT,
+        };
+        manualDefaultsRef.current = next;
+        if (initialOrder) return;
+        if (!hasSavedVolume) {
+          setVolume((prev) => (prev === String(DEFAULT_VOLUME_USD) ? String(next.volumeUsd) : prev));
+        }
+        if (!hasSavedSl) {
+          setSlPct((prev) => (prev === String(DEFAULT_SL_PCT) ? String(next.slPct) : prev));
+        }
+        if (!hasSavedTp) {
+          setTpPct((prev) => (prev === String(DEFAULT_TP_PCT) ? String(next.tpPct) : prev));
+        }
+      })
+      .catch(() => {
+        // Нет связи с API настроек — остаёмся на встроенных дефолтах.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [symbol, initialOrder]);
   // Индивидуальный TTL отмены лимита из рекомендации Claude (секунды);
   // null — использовать глобальный TTL из настроек.
   const [limitTtlSec, setLimitTtlSec] = useState<number | null>(ui?.limitTtlSec ?? null);
@@ -1466,6 +1528,20 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
   useEffect(() => {
     storageSet(MANUAL_AI_API_KEY, JSON.stringify(aiApi));
   }, [aiApi]);
+
+  // Если PRO-режим/лицензия стали недоступны, не оставляем выбранным платный
+  // провайдер — возвращаемся к бесплатному Gemini.
+  useEffect(() => {
+    if (!paidAiAvailable && aiApi.provider === "openrouter_paid") {
+      setAiApi((prev) => prev.provider === "openrouter_paid"
+        ? {
+            provider: "gemini",
+            model: AI_API_PROVIDER_INFO.gemini.defaultModel,
+            apiKey: prev.apiKey,
+          }
+        : prev);
+    }
+  }, [paidAiAvailable, aiApi.provider]);
 
   // Восстанавливаем сохранённый скриншот AI-панели после перезагрузки вкладки.
   useEffect(() => {
@@ -2040,18 +2116,21 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
       }
       const imageDataUrl = await blobToDataUrl(blob);
       const provider = aiApi.provider;
+      const paid = provider === "openrouter_paid";
       const r = await analyzeManualOrderAi({
         prompt,
         image_data_url: imageDataUrl,
         provider,
-        ...(aiApi.apiKey.trim() ? { api_key: aiApi.apiKey.trim() } : {}),
-        ...(aiApi.model.trim() ? { model: aiApi.model.trim() } : {}),
+        // Платный OpenRouter не принимает ключ из браузера и использует
+        // модель из /settings (если поле модели пустое).
+        ...(!paid && aiApi.apiKey.trim() ? { api_key: aiApi.apiKey.trim() } : {}),
+        ...(!paid && aiApi.model.trim() ? { model: aiApi.model.trim() } : {}),
       });
       const text = String(r.text ?? "").trim();
       if (!text) throw new Error("Провайдер вернул пустой ответ.");
       const providerLabel = AI_API_PROVIDER_INFO[provider]?.label ?? provider;
       setAiAnswer(text);
-      setAiApiMeta(`${providerLabel} · ${r.model || aiApi.model}`);
+      setAiApiMeta(`${providerLabel} · ${r.model || (paid ? "модель из /settings" : aiApi.model)}`);
       // Автоматически разбираем ответ и подставляем параметры в форму.
       // Ордер при этом НЕ отправляется — пользователь проверяет и отправляет сам.
       applyAiRawAnswer(text, providerLabel);
@@ -2096,12 +2175,12 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
 
   const commitSl = () => {
     const n = parsePositive(slPct);
-    if (n == null || n >= 100) setSlPct(String(DEFAULT_SL_PCT));
+    if (n == null || n >= 100) setSlPct(String(manualDefaultsRef.current.slPct));
     else setSlPct(String(Number(n.toFixed(4))));
   };
   const commitTp = () => {
     const n = parsePositive(tpPct);
-    if (n == null || n >= 100) setTpPct(String(DEFAULT_TP_PCT));
+    if (n == null || n >= 100) setTpPct(String(manualDefaultsRef.current.tpPct));
     else setTpPct(String(Number(n.toFixed(4))));
   };
 
@@ -2191,12 +2270,12 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
     <div className={chartFullscreen ? "flex min-h-0 flex-1 flex-col gap-2" : "contents"}>
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className="rounded-md border border-zinc-600 bg-zinc-800 px-2.5 py-1.5 font-mono text-sm font-bold tracking-wide text-white"
+          className="rounded-md border border-[#3b4656] bg-[#21262d] px-2.5 py-1.5 font-mono text-sm font-bold tracking-wide text-white"
           title="Торговая пара"
         >
           {symbol}
         </span>
-        <div className="flex overflow-hidden rounded-lg border border-zinc-700">
+        <div className="flex overflow-hidden rounded-lg border border-[#2b3440]">
           {TIMEFRAMES.map((tf) => (
             <button
               key={tf}
@@ -2204,8 +2283,8 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
               onClick={() => setTimeframe(tf)}
               className={`px-3 py-1.5 text-xs font-semibold transition ${
                 timeframe === tf
-                  ? "bg-zinc-100 text-zinc-900"
-                  : "bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
+                  ? "bg-[#e6edf3] text-[#0d1117]"
+                  : "bg-[#161b22] text-[#c9d1d9] hover:bg-[#21262d]"
               }`}
             >
               {tf}
@@ -2217,7 +2296,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
           variant="outline"
           onClick={() => void loadCandles(timeframe)}
           disabled={loading}
-          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
         >
           <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           Обновить
@@ -2226,7 +2305,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
           size="sm"
           variant="outline"
           onClick={() => setChartFullscreen((v) => !v)}
-          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
           title={chartFullscreen ? "Свернуть график" : "Развернуть график на весь экран"}
         >
           {chartFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -2250,13 +2329,13 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
         <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
           {currentPrice != null && (
             <span
-              className="rounded-md border border-zinc-400/60 bg-zinc-100 px-2 py-0.5 font-mono text-[11px] font-bold text-zinc-900"
+              className="rounded-md border border-[#3b4656]/60 bg-[#e6edf3] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0d1117]"
               title="Текущая цена (mark price)"
             >
               Цена ${fmtPrice(currentPrice)}
             </span>
           )}
-          <span className="inline-flex items-center gap-1 text-zinc-400">
+          <span className="inline-flex items-center gap-1 text-[#8b949e]">
             <Activity className="h-3.5 w-3.5" />
             Сила тренда (ADX):
           </span>
@@ -2267,7 +2346,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
       </div>
 
       {loading && candles.length === 0 ? (
-        <div className={chartFullscreen ? "flex min-h-0 flex-1 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-sm text-zinc-500" : "flex h-[300px] items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-sm text-zinc-500"}>
+        <div className={chartFullscreen ? "flex min-h-0 flex-1 items-center justify-center rounded-lg border border-[#2b3440] bg-[#0d1117] text-sm text-[#6e7681]" : "flex h-[300px] items-center justify-center rounded-lg border border-[#2b3440] bg-[#0d1117] text-sm text-[#6e7681]"}>
           <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Загрузка свечей…
         </div>
       ) : loadError ? (
@@ -2277,13 +2356,13 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
       ) : (
         <>
           {activeTrade && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-zinc-800 bg-zinc-950/80 px-2.5 py-1.5 text-[11px]">
-              <span className="text-zinc-500">Активная нога на графике:</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#2b3440] bg-[#0d1117]/80 px-2.5 py-1.5 text-[11px]">
+              <span className="text-[#6e7681]">Активная нога на графике:</span>
               <span className={`font-semibold ${chartDirection === "LONG" ? "text-emerald-300" : "text-red-300"}`}>
                 {chartDirection}
               </span>
               {activeTrade.entry_price != null && (
-                <span className="font-mono text-zinc-300">вход ${fmtPrice(positivePrice(activeTrade.entry_price))}</span>
+                <span className="font-mono text-[#c9d1d9]">вход ${fmtPrice(positivePrice(activeTrade.entry_price))}</span>
               )}
               {activeSlPrice != null && (
                 <span className="font-mono text-red-300">SL ${fmtPrice(activeSlPrice)}</span>
@@ -2295,7 +2374,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 <span className="text-amber-300">нога #{Number(activeTrade.chain_depth)}</span>
               )}
               {loading && (
-                <span className="inline-flex items-center gap-1 text-zinc-500">
+                <span className="inline-flex items-center gap-1 text-[#6e7681]">
                   <RefreshCw className="h-3 w-3 animate-spin" /> обновление…
                 </span>
               )}
@@ -2331,23 +2410,23 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
       }}
     >
       <div
-        className="my-auto w-full max-w-5xl rounded-xl border border-zinc-700 bg-zinc-900 text-white shadow-2xl"
+        className="my-auto w-full max-w-5xl rounded-xl border border-[#2b3440] bg-[#161b22] text-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2b3440] px-4 py-3 sm:px-5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-bold">{symbol}</h2>
-            <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+            <span className="rounded bg-[#21262d] px-2 py-0.5 text-[11px] text-[#c9d1d9]">
               Ручной одноразовый вход
             </span>
             {currentPrice != null && (
-              <span className="font-mono text-sm font-semibold text-zinc-100">${fmtPrice(currentPrice)}</span>
+              <span className="font-mono text-sm font-semibold text-[#e6edf3]">${fmtPrice(currentPrice)}</span>
             )}
           </div>
           <button
             type="button"
             onClick={closeDialog}
-            className="rounded p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+            className="rounded p-1.5 text-[#8b949e] transition hover:bg-[#21262d] hover:text-white"
             title="Закрыть"
           >
             <X className="h-4 w-4" />
@@ -2381,13 +2460,13 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 <button
                   type="button"
                   onClick={() => setAiPanelOpen(false)}
-                  className="ml-auto rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                  className="ml-auto rounded p-1 text-[#8b949e] transition hover:bg-[#21262d] hover:text-white"
                   title="Скрыть панель"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-zinc-400">
+              <p className="mt-1 text-[11px] text-[#8b949e]">
                 Ручной путь (как раньше): нажмите «AI-разбор», затем «Поделиться PNG + промпт» и отправьте их в приложение Claude.
                 Вставьте ответ сюда — направление, тип ордера (рынок/лимит), цену лимита, TTL и % SL/TP дашборд подставит в форму.
                 Дополнительно ниже можно включить автоматический бесплатный API-разбор: тот же скриншот и промпт уйдут
@@ -2406,20 +2485,25 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 </div>
               )}
 
-              <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/50 p-3">
+              <div className="mt-3 rounded-lg border border-[#2b3440] bg-[#0d1117]/50 p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="text-xs font-semibold text-zinc-200">Автоматический API-разбор (бесплатно, опционально)</div>
+                  <div className="text-xs font-semibold text-[#e6edf3]">Автоматический API-разбор (бесплатно, опционально)</div>
                   <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200">
                     без автоотправки ордера
                   </span>
                 </div>
-                <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">
+                <p className="mt-1 text-[10px] leading-relaxed text-[#6e7681]">
                   Ключ хранится только в localStorage этого браузера и не коммитится. Если поле ключа пустое, сервер возьмёт
                   GEMINI_API_KEY / OPENROUTER_API_KEY / GROQ_API_KEY из .env (если он там задан). Кнопка ниже сама подготовит
                   скриншот и промпт, если они ещё не готовы.
+                  {paidAiAvailable && (
+                    <> В PRO-режиме доступен отдельный провайдер OpenRouter PRO: его ключ и модель
+                    задаются на странице <a href="/settings" target="_blank" rel="noreferrer" className="text-violet-300 underline">/settings</a>.
+                    </>
+                  )}
                 </p>
                 <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <label className="block text-[11px] text-zinc-400">
+                  <label className="block text-[11px] text-[#8b949e]">
                     Провайдер
                     <select
                       value={aiApi.provider}
@@ -2428,40 +2512,68 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                         setAiApi((prev) => {
                           const prevDefault = AI_API_PROVIDER_INFO[prev.provider].defaultModel;
                           const nextDefault = AI_API_PROVIDER_INFO[provider].defaultModel;
-                          const model = !prev.model.trim() || prev.model.trim() === prevDefault
-                            ? nextDefault
-                            : prev.model;
-                          return { ...prev, provider, model };
+                          const model = provider === "openrouter_paid"
+                            ? ""
+                            : (!prev.model.trim() || prev.model.trim() === prevDefault
+                              ? nextDefault
+                              : prev.model);
+                          return {
+                            ...prev,
+                            provider,
+                            model,
+                            apiKey: provider === "openrouter_paid" ? "" : prev.apiKey,
+                          };
                         });
                         setAiApiError(null);
                       }}
-                      className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
                     >
-                      {(Object.keys(AI_API_PROVIDER_INFO) as ManualAiProvider[]).map((p) => (
+                      {([
+                        ...MANUAL_AI_FREE_PROVIDERS,
+                        ...(paidAiAvailable ? (["openrouter_paid"] as ManualAiProvider[]) : []),
+                      ] as ManualAiProvider[]).map((p) => (
                         <option key={p} value={p}>{AI_API_PROVIDER_INFO[p].label}</option>
                       ))}
                     </select>
                   </label>
-                  <label className="block text-[11px] text-zinc-400">
+                  <label className="block text-[11px] text-[#8b949e]">
                     Модель
                     <input
                       type="text"
-                      value={aiApi.model}
+                      value={aiApi.provider === "openrouter_paid" ? "" : aiApi.model}
                       onChange={(e) => setAiApi((prev) => ({ ...prev, model: e.target.value }))}
-                      placeholder={AI_API_PROVIDER_INFO[aiApi.provider].defaultModel}
-                      className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      disabled={aiApi.provider === "openrouter_paid"}
+                      placeholder={aiApi.provider === "openrouter_paid"
+                        ? "модель из /settings"
+                        : AI_API_PROVIDER_INFO[aiApi.provider].defaultModel}
+                      title={aiApi.provider === "openrouter_paid"
+                        ? "Модель платного AI задаётся на странице /settings"
+                        : undefined}
+                      className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none disabled:opacity-60"
                     />
                   </label>
-                  <label className="block text-[11px] text-zinc-400">
+                  <label className="block text-[11px] text-[#8b949e]">
                     API-ключ (необязательно)
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={aiApi.apiKey}
-                      onChange={(e) => setAiApi((prev) => ({ ...prev, apiKey: e.target.value }))}
-                      placeholder="пусто — ключ из .env на сервере"
-                      className="mt-1 w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
-                    />
+                    {aiApi.provider === "openrouter_paid" ? (
+                      <input
+                        type="text"
+                        readOnly
+                        disabled
+                        value=""
+                        placeholder="ключ берётся из /settings"
+                        title="Платный ключ OpenRouter задаётся на странице /settings и не принимается из браузера"
+                        className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none disabled:opacity-60"
+                      />
+                    ) : (
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={aiApi.apiKey}
+                        onChange={(e) => setAiApi((prev) => ({ ...prev, apiKey: e.target.value }))}
+                        placeholder="пусто — ключ из .env на сервере"
+                        className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
+                      />
+                    )}
                   </label>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -2491,12 +2603,12 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 <>
                   <div className="mt-3 grid gap-3 lg:grid-cols-2">
                     <div className="space-y-2">
-                      <div className="text-xs font-semibold text-zinc-300">1. Скриншот</div>
+                      <div className="text-xs font-semibold text-[#c9d1d9]">1. Скриншот</div>
                       {aiImageUrl && (
                         <img
                           src={aiImageUrl}
                           alt={`График ${symbol} ${timeframe}`}
-                          className="max-h-56 w-full rounded-md border border-zinc-700 bg-zinc-950 object-contain"
+                          className="max-h-56 w-full rounded-md border border-[#2b3440] bg-[#0d1117] object-contain"
                         />
                       )}
                       <div className="flex flex-wrap gap-2">
@@ -2504,7 +2616,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                           size="sm"
                           variant="outline"
                           onClick={downloadAiImage}
-                          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                         >
                           <Download className="mr-1.5 h-3.5 w-3.5" /> Скачать PNG
                         </Button>
@@ -2512,7 +2624,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                           size="sm"
                           variant="outline"
                           onClick={() => void copyAiImage()}
-                          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                         >
                           <Copy className="mr-1.5 h-3.5 w-3.5" />
                           {aiCopied === "image" ? "PNG скопирован" : "Копировать PNG"}
@@ -2522,7 +2634,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                             size="sm"
                             variant="outline"
                             onClick={() => void shareAiImage()}
-                            className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                            className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                           >
                             <Share2 className="mr-1.5 h-3.5 w-3.5" /> Поделиться PNG + промпт
                           </Button>
@@ -2532,12 +2644,12 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
 
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="text-xs font-semibold text-zinc-300">2. Промпт</div>
+                        <div className="text-xs font-semibold text-[#c9d1d9]">2. Промпт</div>
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => void copyAiPrompt()}
-                          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                         >
                           <Copy className="mr-1.5 h-3.5 w-3.5" />
                           {aiCopied === "prompt" ? "Промпт скопирован" : "Копировать промпт"}
@@ -2546,13 +2658,13 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       <textarea
                         readOnly
                         value={aiPrompt}
-                        className="h-32 w-full resize-none rounded-md border border-zinc-700 bg-zinc-950/80 p-2 font-mono text-[10px] leading-relaxed text-zinc-300"
+                        className="h-32 w-full resize-none rounded-md border border-[#2b3440] bg-[#0d1117]/80 p-2 font-mono text-[10px] leading-relaxed text-[#c9d1d9]"
                       />
                     </div>
                   </div>
 
-                  <div className="mt-3 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/50 p-3">
-                    <label className="block text-xs font-semibold text-zinc-300" htmlFor="manual-ai-answer">
+                  <div className="mt-3 space-y-2 rounded-lg border border-[#2b3440] bg-[#0d1117]/50 p-3">
+                    <label className="block text-xs font-semibold text-[#c9d1d9]" htmlFor="manual-ai-answer">
                       3. Вставьте ответ Claude
                     </label>
                     <textarea
@@ -2564,7 +2676,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                         setAiParseError(null);
                       }}
                       placeholder='Например: {"direction":"LONG","entry":...,"sl":...,"tp":...,"confidence":0.7,"reason":"..."}'
-                      className="h-24 w-full resize-y rounded-md border border-zinc-700 bg-zinc-900 p-2 font-mono text-xs text-zinc-100 focus:border-violet-500 focus:outline-none"
+                      className="h-24 w-full resize-y rounded-md border border-[#2b3440] bg-[#161b22] p-2 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
@@ -2581,7 +2693,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                             ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                             : aiRec.direction === "SHORT"
                               ? "border-red-500/40 bg-red-500/15 text-red-300"
-                              : "border-zinc-600 bg-zinc-800 text-zinc-300"
+                              : "border-[#3b4656] bg-[#21262d] text-[#c9d1d9]"
                         }`}>
                           {aiRec.direction}
                         </span>
@@ -2593,7 +2705,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       </div>
                     )}
                     {aiRec && (
-                      <div className="rounded-md border border-zinc-800 bg-zinc-900/70 px-3 py-2 text-[11px] text-zinc-300">
+                      <div className="rounded-md border border-[#2b3440] bg-[#161b22]/70 px-3 py-2 text-[11px] text-[#c9d1d9]">
                         <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono">
                           {aiRec.orderType != null && (
                             <span className={aiRec.orderType === "limit" ? "text-amber-300" : "text-sky-300"}>
@@ -2608,10 +2720,10 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                             <span className="text-orange-300">отмена через {formatDurationSec(aiRec.cancelAfterSec)}</span>
                           )}
                           {aiRec.confidence != null && (
-                            <span className="text-zinc-400">confidence {Math.round(aiRec.confidence * 100)}%</span>
+                            <span className="text-[#8b949e]">confidence {Math.round(aiRec.confidence * 100)}%</span>
                           )}
                         </div>
-                        {aiRec.reason && <div className="mt-1 text-zinc-400">Причина: {aiRec.reason}</div>}
+                        {aiRec.reason && <div className="mt-1 text-[#8b949e]">Причина: {aiRec.reason}</div>}
                         {aiRec.invalidation && <div className="mt-0.5 text-amber-300/90">Отмена: {aiRec.invalidation}</div>}
                         {aiRec.invalidationConditions.length > 0 && (
                           <div className="mt-0.5 font-mono text-[10px] text-orange-300">
@@ -2634,36 +2746,36 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
 
           {indicators && (
             <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-              <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5">
-                <div className="text-zinc-500">Bollinger middle</div>
+              <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/60 px-2.5 py-1.5">
+                <div className="text-[#6e7681]">Bollinger middle</div>
                 <div className="font-mono text-amber-200">${fmtPrice(indicators.last_bb_middle)}</div>
               </div>
-              <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5">
-                <div className="text-zinc-500">Bollinger upper / lower</div>
+              <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/60 px-2.5 py-1.5">
+                <div className="text-[#6e7681]">Bollinger upper / lower</div>
                 <div className="font-mono text-amber-200">
                   ${fmtPrice(indicators.last_bb_upper)} / ${fmtPrice(indicators.last_bb_lower)}
                 </div>
               </div>
-              <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5">
-                <div className="text-zinc-500">EMA20 / EMA50</div>
+              <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/60 px-2.5 py-1.5">
+                <div className="text-[#6e7681]">EMA20 / EMA50</div>
                 <div className="font-mono text-sky-300">
                   ${fmtPrice(indicators.last_ema20)} / ${fmtPrice(indicators.last_ema50)}
                 </div>
               </div>
-              <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 px-2.5 py-1.5">
-                <div className="text-zinc-500">Объём последней свечи</div>
-                <div className="font-mono text-zinc-300">
+              <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/60 px-2.5 py-1.5">
+                <div className="text-[#6e7681]">Объём последней свечи</div>
+                <div className="font-mono text-[#c9d1d9]">
                   {candles.length ? Math.round(candles[candles.length - 1].volume).toLocaleString("ru-RU") : "—"}
                 </div>
               </div>
             </div>
           )}
 
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-3 sm:p-4">
+          <div className="rounded-xl border border-[#2b3440] bg-[#0d1117]/60 p-3 sm:p-4">
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1.5 text-xs font-semibold text-zinc-400">Тип ордера</div>
+                  <div className="mb-1.5 text-xs font-semibold text-[#8b949e]">Тип ордера</div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -2671,7 +2783,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition ${
                         orderType === "market"
                           ? "border-sky-400 bg-sky-500/20 text-sky-200"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-sky-600"
+                          : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-sky-600"
                       }`}
                     >
                       Рынок
@@ -2688,7 +2800,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition ${
                         orderType === "limit"
                           ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-amber-600"
+                          : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-amber-600"
                       }`}
                     >
                       Лимит
@@ -2696,7 +2808,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                   </div>
                   {orderType === "limit" && (
                     <div className="mt-2">
-                      <label className="mb-1 block text-xs font-semibold text-zinc-400" htmlFor="manual-limit-price">
+                      <label className="mb-1 block text-xs font-semibold text-[#8b949e]" htmlFor="manual-limit-price">
                         Цена лимита (USDT)
                       </label>
                       <div className="flex items-center gap-2">
@@ -2712,7 +2824,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                             const n = parsePositive(limitPrice);
                             if (n != null) setLimitPrice(fmtPrice(n));
                           }}
-                          className="w-full rounded-md border border-amber-700/70 bg-zinc-900 px-3 py-2 font-mono text-sm text-amber-100 focus:border-amber-400 focus:outline-none"
+                          className="w-full rounded-md border border-amber-700/70 bg-[#161b22] px-3 py-2 font-mono text-sm text-amber-100 focus:border-amber-400 focus:outline-none"
                         />
                         <Button
                           type="button"
@@ -2723,7 +2835,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                             clearOrderIfIdle();
                           }}
                           disabled={currentPrice == null}
-                          className="border-zinc-700 text-zinc-300 hover:bg-zinc-800"
+                          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                           title="Подставить текущую цену"
                         >
                           Текущая
@@ -2747,7 +2859,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                           <button
                             type="button"
                             onClick={() => setLimitTtlSec(null)}
-                            className="text-zinc-400 underline decoration-dotted hover:text-zinc-200"
+                            className="text-[#8b949e] underline decoration-dotted hover:text-[#e6edf3]"
                           >
                             сбросить
                           </button>
@@ -2761,7 +2873,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                           <button
                             type="button"
                             onClick={() => setInvalidationConditions([])}
-                            className="text-zinc-400 underline decoration-dotted hover:text-zinc-200"
+                            className="text-[#8b949e] underline decoration-dotted hover:text-[#e6edf3]"
                           >
                             сбросить
                           </button>
@@ -2772,7 +2884,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-xs font-semibold text-zinc-400">Направление</div>
+                  <div className="mb-1.5 text-xs font-semibold text-[#8b949e]">Направление</div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -2780,7 +2892,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition ${
                         side === "LONG"
                           ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-emerald-600"
+                          : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-emerald-600"
                       }`}
                     >
                       <TrendingUp className="h-4 w-4" /> Buy / LONG
@@ -2791,7 +2903,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition ${
                         side === "SHORT"
                           ? "border-red-400 bg-red-500/20 text-red-200"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-red-600"
+                          : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-red-600"
                       }`}
                     >
                       <TrendingDown className="h-4 w-4" /> Sell / SHORT
@@ -2800,7 +2912,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-zinc-400" htmlFor="manual-volume">
+                  <label className="mb-1 block text-xs font-semibold text-[#8b949e]" htmlFor="manual-volume">
                     Объём позиции (нотионал, USDT)
                   </label>
                   <div className="flex items-center gap-2">
@@ -2814,11 +2926,11 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       onChange={(e) => { setVolume(e.target.value); clearOrderIfIdle(); }}
                       onBlur={() => {
                         const n = parsePositive(volume);
-                        setVolume(String(n != null ? Number(n.toFixed(2)) : DEFAULT_VOLUME_USD));
+                        setVolume(String(n != null ? Number(n.toFixed(2)) : manualDefaultsRef.current.volumeUsd));
                       }}
-                      className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-sm text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      className="w-full rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-2 font-mono text-sm text-[#e6edf3] focus:border-sky-500 focus:outline-none"
                     />
-                    <span className="text-sm text-zinc-400">USDT</span>
+                    <span className="text-sm text-[#8b949e]">USDT</span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {[50, 100, 500, 1000].map((v) => (
@@ -2826,7 +2938,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                         key={v}
                         type="button"
                         onClick={() => { setVolume(String(v)); clearOrderIfIdle(); }}
-                        className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                        className="rounded border border-[#2b3440] bg-[#161b22] px-2 py-0.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
                       >
                         ${v}
                       </button>
@@ -2838,7 +2950,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-zinc-400" htmlFor="manual-sl">
+                    <label className="mb-1 block text-xs font-semibold text-[#8b949e]" htmlFor="manual-sl">
                       Стоп-лосс (SL), %
                     </label>
                     <input
@@ -2851,7 +2963,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       value={slPct}
                       onChange={(e) => { setSlPct(e.target.value); clearOrderIfIdle(); }}
                       onBlur={commitSl}
-                      className="w-full rounded-md border border-red-800/70 bg-zinc-900 px-3 py-2 font-mono text-sm text-red-200 focus:border-red-500 focus:outline-none"
+                      className="w-full rounded-md border border-red-800/70 bg-[#161b22] px-3 py-2 font-mono text-sm text-red-200 focus:border-red-500 focus:outline-none"
                     />
                     {slPrice != null && (
                       <div className="mt-1 text-[11px] font-mono text-red-300">
@@ -2860,7 +2972,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                     )}
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-zinc-400" htmlFor="manual-tp">
+                    <label className="mb-1 block text-xs font-semibold text-[#8b949e]" htmlFor="manual-tp">
                       Тейк-профит (TP), %
                     </label>
                     <input
@@ -2873,7 +2985,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       value={tpPct}
                       onChange={(e) => { setTpPct(e.target.value); clearOrderIfIdle(); }}
                       onBlur={commitTp}
-                      className="w-full rounded-md border border-emerald-800/70 bg-zinc-900 px-3 py-2 font-mono text-sm text-emerald-200 focus:border-emerald-500 focus:outline-none"
+                      className="w-full rounded-md border border-emerald-800/70 bg-[#161b22] px-3 py-2 font-mono text-sm text-emerald-200 focus:border-emerald-500 focus:outline-none"
                     />
                     {tpPrice != null && (
                       <div className="mt-1 text-[11px] font-mono text-emerald-300">
@@ -2895,7 +3007,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                       <div className="mt-1 text-amber-200/90">Условие отмены: {orderInvalidationText}</div>
                     )}
                     {(sourceStatusLabel != null || placedAt != null) && (
-                      <div className="mt-1 text-zinc-400">
+                      <div className="mt-1 text-[#8b949e]">
                         {sourceStatusLabel != null ? `Ордер: ${sourceStatusLabel}` : ""}
                         {sourceStatusLabel != null && placedAt != null ? " · " : ""}
                         {placedAt != null ? `Поставлен: ${fmtKyivShort(placedAt)}` : ""}
@@ -2904,22 +3016,22 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                   </div>
                 )}
 
-                <div className="space-y-1.5 rounded-lg border border-zinc-800 bg-zinc-900/70 p-3 text-xs">
+                <div className="space-y-1.5 rounded-lg border border-[#2b3440] bg-[#161b22]/70 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">Потеря при SL</span>
+                    <span className="text-[#8b949e]">Потеря при SL</span>
                     <span className="font-mono font-semibold text-red-300">
                       {lossUsd != null ? `−$${Math.abs(lossUsd).toFixed(2)} USDT` : "—"}
                       {slPrice != null ? ` · ${side === "LONG" ? "ниже" : "выше"} $${fmtPrice(slPrice)}` : ""}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">Прибыль при TP</span>
+                    <span className="text-[#8b949e]">Прибыль при TP</span>
                     <span className="font-mono font-semibold text-emerald-300">
                       {profitUsd != null ? `+$${profitUsd.toFixed(2)} USDT` : "—"}
                       {tpPrice != null ? ` · ${side === "LONG" ? "выше" : "ниже"} $${fmtPrice(tpPrice)}` : ""}
                     </span>
                   </div>
-                  <div className="text-[11px] text-zinc-500">
+                  <div className="text-[11px] text-[#6e7681]">
                     {orderType === "limit"
                       ? "Предпросмотр от цены лимита; после исполнения SL/TP пересчитываются от фактической цены входа."
                       : "Расчёт от текущей цены; фактический вход — по рынку, SL/TP пересчитываются от цены исполнения."}
@@ -2928,8 +3040,8 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
               </div>
             </div>
 
-            <div className="mt-4 flex flex-col gap-2 border-t border-zinc-800 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[11px] text-zinc-500">
+            <div className="mt-4 flex flex-col gap-2 border-t border-[#2b3440] pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-[11px] text-[#6e7681]">
                 {orderType === "limit"
                   ? `Лимит встанет на бирже по указанной цене и будет ждать исполнения или отмены${limitTtlSec != null ? ` (отмена через ${formatDurationSec(limitTtlSec)} по рекомендации Claude)` : ""}. Вход одноразовый: после исполнения TP1 закрывает 100% позиции, далее работает обычная логика бота; после закрытия вход не переоткрывается.`
                   : "Вход одноразовый: TP1 закрывает 100% позиции. После SL дальше работает обычная reverse-цепочка, expiry и min-profit логика бота. После закрытия вход не переоткрывается автоматически."}
@@ -2973,12 +3085,12 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                   ? "border-emerald-700/60 bg-emerald-950/20 text-emerald-200"
                   : order.status === "failed"
                     ? "border-red-800/70 bg-red-950/30 text-red-300"
-                    : "border-zinc-700 bg-zinc-900/70 text-zinc-300"
+                    : "border-[#2b3440] bg-[#161b22]/70 text-[#c9d1d9]"
               }`}>
                 <div className="flex flex-wrap items-center gap-2">
                   {statusBadge}
-                  <span className="font-mono text-zinc-400">заявка #{order.id}</span>
-                  <span className="text-zinc-400">
+                  <span className="font-mono text-[#8b949e]">заявка #{order.id}</span>
+                  <span className="text-[#8b949e]">
                     {(order.order_type || "market") === "limit" ? "LIMIT" : "MARKET"}
                     {order.limit_price != null ? ` @ $${fmtPrice(order.limit_price)}` : ""}
                     {" · "}{order.side} · ${order.volume_usd} · SL {order.sl_pct}% · TP {order.tp_pct}%
@@ -3020,7 +3132,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, onClose, onOpen
                   </div>
                 )}
                 {order.note && (
-                  <div className="mt-1 text-[11px] text-zinc-400">{order.note}</div>
+                  <div className="mt-1 text-[11px] text-[#8b949e]">{order.note}</div>
                 )}
               </div>
             )}
