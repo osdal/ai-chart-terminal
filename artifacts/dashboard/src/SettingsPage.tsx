@@ -1129,119 +1129,6 @@ export default function SettingsPage() {
 
             {snapshot && (
               <>
-                {/* Режим сайта / лицензия */}
-                <Card className="border border-[#2b3440] bg-[#161b22]">
-                  <CardHeader className="px-4 pb-2 pt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <CardTitle className="text-base text-[#e6edf3]">
-                        {hostedSite && snapshot.mode.canSwitch
-                          ? "Режим сайта FREE / PRO"
-                          : "Лицензия локальной версии"}
-                      </CardTitle>
-                      <Badge
-                        className={
-                          edition === "pro"
-                            ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
-                            : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
-                        }
-                      >
-                        {edition === "pro" ? "PRO · 66 пар" : "FREE · 1 пара"}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-3 px-4 pb-4">
-                    {hostedSite && snapshot.mode.canSwitch ? (
-                      <>
-                        <p className="text-xs leading-relaxed text-[#8b949e]">
-                          Переключатель действует вручную без оплаты и применяется сразу к новым
-                          действиям: запуску новых пар и новым ручным заявкам. Уже запущенные боты
-                          не останавливаются.
-                        </p>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          <button
-                            type="button"
-                            onClick={() => void switchMode("free")}
-                            disabled={modeBusy !== null}
-                            className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-60 ${
-                              edition === "free"
-                                ? "border-[#3b4656] bg-[#21262d]"
-                                : "border-[#2b3440] bg-[#0d1117]/40 hover:border-[#3b4656]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-semibold text-[#e6edf3]">FREE</span>
-                              {edition === "free" ? (
-                                <CheckCircle2 className="h-4 w-4 text-[#c9d1d9]" />
-                              ) : modeBusy === "free" ? (
-                                <RefreshCw className="h-4 w-4 animate-spin text-[#8b949e]" />
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-[#8b949e]">
-                              Одновременно активна 1 пара
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void switchMode("pro")}
-                            disabled={modeBusy !== null}
-                            className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-60 ${
-                              edition === "pro"
-                                ? "border-emerald-500/50 bg-emerald-500/10"
-                                : "border-[#2b3440] bg-[#0d1117]/40 hover:border-emerald-500/40"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-semibold text-emerald-300">PRO</span>
-                              {edition === "pro" ? (
-                                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                              ) : modeBusy === "pro" ? (
-                                <RefreshCw className="h-4 w-4 animate-spin text-[#8b949e]" />
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-[#8b949e]">
-                              Все 66 пар одновременно + платный AI
-                            </div>
-                          </button>
-                        </div>
-                        {modeError && (
-                          <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                            {modeError}
-                          </div>
-                        )}
-                        {modeMessage && !modeError && (
-                          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-                            {modeMessage}
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <LicensePanel license={snapshot.license} onChange={applyLocalLicense} />
-                        <p className="text-[11px] leading-relaxed text-[#6e7681]">
-                          Локальная версия: PRO включается только через донат USDT BEP20 и
-                          одноразовый код активации на сайте{" "}
-                          <a
-                            href="https://ai-chart.duckdns.org/pro"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[#c9d1d9] underline decoration-[#3b4656] underline-offset-2 hover:text-white"
-                          >
-                            ai-chart.duckdns.org/pro
-                          </a>
-                          . Ручного переключателя тарифа в локальной сборке нет.
-                        </p>
-                      </>
-                    )}
-                  </CardContent>
-                </Card>
-
-                <BotSettingsPanel
-                  snapshot={snapshot}
-                  onUpdated={updateSnapshot}
-                  onAuthError={handleAuthError}
-                  onReload={loadSettings}
-                />
-
                 {/* Binance Live / Testnet */}
                 <Card className="border border-[#2b3440] bg-[#161b22]">
                   <CardHeader className="px-4 pb-2 pt-4">
@@ -1374,7 +1261,7 @@ export default function SettingsPage() {
                     </div>
                     <p className="text-[11px] text-[#8b949e]">
                       Ключ OpenRouter используется только при активном PRO (на сайте — переключатель
-                      выше, локально — действующая лицензия). Модель выбирается в окне ручной заявки
+                      режима ниже, локально — действующая лицензия). Модель выбирается в окне ручной заявки
                       при заказе анализа. Ключ не принимается из браузера — только из настроек сервера.
                     </p>
                   </CardHeader>
@@ -1398,6 +1285,120 @@ export default function SettingsPage() {
                     />
                   </CardContent>
                 </Card>
+
+                {/* Режим сайта / лицензия */}
+                <Card className="border border-[#2b3440] bg-[#161b22]">
+                  <CardHeader className="px-4 pb-2 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="text-base text-[#e6edf3]">
+                        {hostedSite && snapshot.mode.canSwitch
+                          ? "Режим сайта FREE / PRO"
+                          : "Лицензия локальной версии"}
+                      </CardTitle>
+                      <Badge
+                        className={
+                          edition === "pro"
+                            ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                            : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
+                        }
+                      >
+                        {edition === "pro" ? "PRO · 66 пар" : "FREE · 1 пара"}
+                      </Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3 px-4 pb-4">
+                    {hostedSite && snapshot.mode.canSwitch ? (
+                      <>
+                        <p className="text-xs leading-relaxed text-[#8b949e]">
+                          Переключатель действует вручную без оплаты и применяется сразу к новым
+                          действиям: запуску новых пар и новым ручным заявкам. Уже запущенные боты
+                          не останавливаются.
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={() => void switchMode("free")}
+                            disabled={modeBusy !== null}
+                            className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-60 ${
+                              edition === "free"
+                                ? "border-[#3b4656] bg-[#21262d]"
+                                : "border-[#2b3440] bg-[#0d1117]/40 hover:border-[#3b4656]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-[#e6edf3]">FREE</span>
+                              {edition === "free" ? (
+                                <CheckCircle2 className="h-4 w-4 text-[#c9d1d9]" />
+                              ) : modeBusy === "free" ? (
+                                <RefreshCw className="h-4 w-4 animate-spin text-[#8b949e]" />
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#8b949e]">
+                              Одновременно активна 1 пара
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void switchMode("pro")}
+                            disabled={modeBusy !== null}
+                            className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-60 ${
+                              edition === "pro"
+                                ? "border-emerald-500/50 bg-emerald-500/10"
+                                : "border-[#2b3440] bg-[#0d1117]/40 hover:border-emerald-500/40"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-emerald-300">PRO</span>
+                              {edition === "pro" ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                              ) : modeBusy === "pro" ? (
+                                <RefreshCw className="h-4 w-4 animate-spin text-[#8b949e]" />
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#8b949e]">
+                              Все 66 пар одновременно + платный AI
+                            </div>
+                          </button>
+                        </div>
+                        {modeError && (
+                          <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                            {modeError}
+                          </div>
+                        )}
+                        {modeMessage && !modeError && (
+                          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                            {modeMessage}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <LicensePanel license={snapshot.license} onChange={applyLocalLicense} />
+                        <p className="text-[11px] leading-relaxed text-[#6e7681]">
+                          Локальная версия: PRO включается только через донат USDT BEP20 и
+                          одноразовый код активации на сайте{" "}
+                          <a
+                            href="https://ai-chart.duckdns.org/pro"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[#c9d1d9] underline decoration-[#3b4656] underline-offset-2 hover:text-white"
+                          >
+                            ai-chart.duckdns.org/pro
+                          </a>
+                          . Ручного переключателя тарифа в локальной сборке нет.
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <BotSettingsPanel
+                  snapshot={snapshot}
+                  onUpdated={updateSnapshot}
+                  onAuthError={handleAuthError}
+                  onReload={loadSettings}
+                />
+
               </>
             )}
           </>
