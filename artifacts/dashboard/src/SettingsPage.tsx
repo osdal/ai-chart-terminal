@@ -36,14 +36,6 @@ import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 
-const PAID_MODEL_PRESETS = [
-  "google/gemini-2.5-flash",
-  "google/gemini-2.5-pro",
-  "openai/gpt-4o-mini",
-  "openai/gpt-4.1-mini",
-  "qwen/qwen2.5-vl-72b-instruct",
-];
-
 const inputCls =
   "w-full rounded-md border border-[#2b3440] bg-[#0d1117] px-3 py-1.5 text-sm text-[#e6edf3] placeholder:text-[#6e7681] focus:border-[#3b4656] focus:outline-none focus:ring-1 focus:ring-[#3b4656] disabled:opacity-60";
 
@@ -81,6 +73,7 @@ function SecretSettingRow({
   envName,
   field,
   inputPlaceholder,
+  disabled = false,
   onSave,
   onDelete,
   onUpdated,
@@ -91,6 +84,7 @@ function SecretSettingRow({
   envName: string;
   field: SettingsMaskedField;
   inputPlaceholder?: string;
+  disabled?: boolean;
   onSave: (value: string) => Promise<SettingsSnapshot>;
   onDelete: () => Promise<SettingsSnapshot>;
   onUpdated: (snapshot: SettingsSnapshot) => void;
@@ -102,6 +96,7 @@ function SecretSettingRow({
   const [message, setMessage] = useState<string | null>(null);
 
   const save = async () => {
+    if (disabled) return;
     const v = value.trim();
     if (!v) {
       setError("Введите значение ключа.");
@@ -125,6 +120,7 @@ function SecretSettingRow({
   };
 
   const remove = async () => {
+    if (disabled) return;
     if (!window.confirm(`Удалить ключ ${title} (${envName}) из .env.live?`)) return;
     setBusy("delete");
     setError(null);
@@ -142,7 +138,7 @@ function SecretSettingRow({
   };
 
   return (
-    <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/40 p-3">
+    <div className={`rounded-lg border border-[#2b3440] bg-[#0d1117]/40 p-3 ${disabled ? "opacity-60" : ""}`}>
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -167,7 +163,7 @@ function SecretSettingRow({
           onKeyDown={(e) => {
             if (e.key === "Enter" && busy === null) void save();
           }}
-          disabled={busy !== null}
+          disabled={busy !== null || disabled}
           placeholder={
             inputPlaceholder ??
             (field.configured ? `Новый ключ (текущий ${field.mask ?? "…"})` : "Вставьте API-ключ")
@@ -178,7 +174,7 @@ function SecretSettingRow({
           <Button
             size="sm"
             onClick={() => void save()}
-            disabled={busy !== null || !value.trim()}
+            disabled={busy !== null || disabled || !value.trim()}
           >
             {busy === "save" ? (
               <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -192,7 +188,7 @@ function SecretSettingRow({
               variant="destructive"
               size="sm"
               onClick={() => void remove()}
-              disabled={busy !== null}
+              disabled={busy !== null || disabled}
             >
               {busy === "delete" ? (
                 <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -200,146 +196,6 @@ function SecretSettingRow({
                 <Trash2 className="mr-1.5 h-3.5 w-3.5" />
               )}
               Удалить
-            </Button>
-          )}
-        </div>
-      </div>
-      {error && (
-        <div className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-          {error}
-        </div>
-      )}
-      {message && !error && (
-        <div className="mt-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-          {message}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function PaidModelRow({
-  snapshot,
-  onUpdated,
-  onAuthError,
-}: {
-  snapshot: SettingsSnapshot;
-  onUpdated: (snapshot: SettingsSnapshot) => void;
-  onAuthError: (e: unknown) => void;
-}) {
-  const current = snapshot.paidAi.model;
-  const [value, setValue] = useState(current ?? "");
-  const [busy, setBusy] = useState<"save" | "reset" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    setValue(current ?? "");
-  }, [current]);
-
-  const save = async () => {
-    const v = value.trim();
-    if (!v) {
-      setError("Укажите модель OpenRouter или сбросьте её к значению по умолчанию.");
-      setMessage(null);
-      return;
-    }
-    setBusy("save");
-    setError(null);
-    setMessage(null);
-    try {
-      const snap = await saveAiSetting("paid_model", v);
-      onUpdated(snap);
-      setMessage("Модель сохранена.");
-    } catch (e) {
-      if (isAuthError(e)) onAuthError(e);
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const reset = async () => {
-    setBusy("reset");
-    setError(null);
-    setMessage(null);
-    try {
-      const snap = await deleteAiSetting("paid_model");
-      onUpdated(snap);
-      setMessage("Модель сброшена к значению по умолчанию.");
-    } catch (e) {
-      if (isAuthError(e)) onAuthError(e);
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div className="rounded-lg border border-[#2b3440] bg-[#0d1117]/40 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-medium text-[#e6edf3]">Модель OpenRouter</span>
-        <span className="font-mono text-[11px] text-[#8b949e]">PAID_AI_OPENROUTER_MODEL</span>
-        {current ? (
-          <Badge className="border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-            выбрана
-          </Badge>
-        ) : (
-          <Badge className="border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]">
-            по умолчанию
-          </Badge>
-        )}
-      </div>
-      <p className="mt-1 text-[11px] text-[#6e7681]">
-        Сейчас:{" "}
-        <span className="font-mono text-[#c9d1d9]">
-          {current || snapshot.paidAi.defaultModel}
-        </span>
-        {!current && " (значение по умолчанию)"}. Можно выбрать из списка или ввести
-        идентификатор vision-модели OpenRouter вручную.
-      </p>
-      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <input
-          type="text"
-          list="paid-ai-models"
-          autoComplete="off"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && busy === null) void save();
-          }}
-          disabled={busy !== null}
-          placeholder={snapshot.paidAi.defaultModel}
-          className={`${inputCls} font-mono text-xs sm:flex-1`}
-        />
-        <datalist id="paid-ai-models">
-          {PAID_MODEL_PRESETS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => void save()} disabled={busy !== null || !value.trim()}>
-            {busy === "save" ? (
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="mr-1.5 h-3.5 w-3.5" />
-            )}
-            Сохранить
-          </Button>
-          {current && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void reset()}
-              disabled={busy !== null}
-              className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
-            >
-              {busy === "reset" ? (
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              )}
-              Сбросить
             </Button>
           )}
         </div>
@@ -1438,19 +1294,39 @@ export default function SettingsPage() {
                 {/* Бесплатный AI */}
                 <Card className="border border-[#2b3440] bg-[#161b22]">
                   <CardHeader className="px-4 pb-2 pt-4">
-                    <CardTitle className="text-base text-[#e6edf3]">
-                      Бесплатный ИИ для AI-разбора
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="text-base text-[#e6edf3]">
+                        Бесплатный ИИ для AI-разбора
+                      </CardTitle>
+                      <Badge
+                        className={
+                          isProActive
+                            ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                            : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
+                        }
+                      >
+                        {isProActive ? "доступен" : "только в PRO"}
+                      </Badge>
+                    </div>
                     <p className="text-[11px] text-[#8b949e]">
-                      Gemini, Groq и OpenRouter-free задаются отдельными ключами. Если ключ пуст в
-                      браузере, используется значение из <span className="font-mono">.env.live</span>.
+                      Gemini, Groq и OpenRouter-free доступны только в PRO: 10 использований за
+                      каждый $1 доната (оплаченные дни × 10). Ключи задаются здесь, в браузере
+                      ключ не вводится.
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-2 px-4 pb-4">
+                    {!isProActive && (
+                      <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        Сейчас активен FREE — автоматический AI-разбор недоступен, в окне ручной
+                        заявки остаётся только ручной сценарий (промпт + скриншот в свой ИИ).
+                      </div>
+                    )}
                     <SecretSettingRow
                       title="Gemini (Google AI Studio)"
                       envName="GEMINI_API_KEY"
                       field={snapshot.freeAi.gemini}
+                      disabled={!isProActive}
                       onSave={(v) => saveAiSetting("gemini", v)}
                       onDelete={() => deleteAiSetting("gemini")}
                       onUpdated={updateSnapshot}
@@ -1460,6 +1336,7 @@ export default function SettingsPage() {
                       title="Groq (vision)"
                       envName="GROQ_API_KEY"
                       field={snapshot.freeAi.groq}
+                      disabled={!isProActive}
                       onSave={(v) => saveAiSetting("groq", v)}
                       onDelete={() => deleteAiSetting("groq")}
                       onUpdated={updateSnapshot}
@@ -1469,6 +1346,7 @@ export default function SettingsPage() {
                       title="OpenRouter (free vision)"
                       envName="OPENROUTER_API_KEY"
                       field={snapshot.freeAi.openrouter}
+                      disabled={!isProActive}
                       onSave={(v) => saveAiSetting("openrouter_free", v)}
                       onDelete={() => deleteAiSetting("openrouter_free")}
                       onUpdated={updateSnapshot}
@@ -1495,9 +1373,9 @@ export default function SettingsPage() {
                       </Badge>
                     </div>
                     <p className="text-[11px] text-[#8b949e]">
-                      Отдельный ключ OpenRouter и выбранная модель используются только при активном
-                      PRO (на сайте — переключатель выше, локально — действующая лицензия). Ключ не
-                      принимается из браузера — только из настроек сервера.
+                      Ключ OpenRouter используется только при активном PRO (на сайте — переключатель
+                      выше, локально — действующая лицензия). Модель выбирается в окне ручной заявки
+                      при заказе анализа. Ключ не принимается из браузера — только из настроек сервера.
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-2 px-4 pb-4">
@@ -1512,13 +1390,9 @@ export default function SettingsPage() {
                       title="OpenRouter API-ключ (платный)"
                       envName="PAID_AI_OPENROUTER_API_KEY"
                       field={snapshot.paidAi.openrouterKey}
+                      disabled={!isProActive}
                       onSave={(v) => saveAiSetting("openrouter_paid", v)}
                       onDelete={() => deleteAiSetting("openrouter_paid")}
-                      onUpdated={updateSnapshot}
-                      onAuthError={handleAuthError}
-                    />
-                    <PaidModelRow
-                      snapshot={snapshot}
                       onUpdated={updateSnapshot}
                       onAuthError={handleAuthError}
                     />

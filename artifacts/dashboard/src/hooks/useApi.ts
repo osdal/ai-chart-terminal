@@ -228,12 +228,29 @@ export async function fetchManualOrders(
 
 export type ManualAiProvider = "gemini" | "openrouter" | "groq" | "openrouter_paid";
 
+export interface ManualAiQuota {
+  automaticAvailable: boolean;
+  unlimited: boolean;
+  limit: number;
+  used: number;
+  remaining: number;
+}
+
+export interface ManualAiStatus {
+  ok: boolean;
+  automaticAvailable: boolean;
+  freeAiLimitPerDollar: number;
+  freeProviders: ManualAiProvider[];
+  paidProvider: ManualAiProvider;
+  quota: ManualAiQuota;
+  paidModelPresets: string[];
+  paidDefaultModel: string;
+}
+
 export interface AnalyzeManualOrderAiPayload {
   prompt: string;
   image_data_url: string;
   provider?: ManualAiProvider;
-  /** Ключ провайдера; пусто — сервер возьмёт ключ из env. */
-  api_key?: string;
   model?: string;
 }
 
@@ -242,6 +259,11 @@ export interface AnalyzeManualOrderAiResponse {
   provider: ManualAiProvider;
   model: string;
   text: string;
+  quota?: ManualAiQuota;
+}
+
+export function fetchManualAiStatus(): Promise<ManualAiStatus> {
+  return apiFetch(`${API}/manual-orders/ai-status`);
 }
 
 /**
@@ -963,6 +985,7 @@ export interface LicenseStatus {
   canStartNewEntries: boolean;
   maxActivePairs: number;
   paidUntil: string | null;
+  paidDaysTotal?: number | null;
   telegramId: number | null;
   username: string;
   installationId: string | null;
@@ -1105,7 +1128,6 @@ export interface SettingsSnapshot {
   };
   paidAi: {
     openrouterKey: SettingsMaskedField;
-    model: string | null;
     defaultModel: string;
   };
   botSettings: BotSettingsView;
@@ -1115,8 +1137,7 @@ export type AiSettingFieldName =
   | "gemini"
   | "groq"
   | "openrouter_free"
-  | "openrouter_paid"
-  | "paid_model";
+  | "openrouter_paid";
 
 async function settingsRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const ctrl = new AbortController();

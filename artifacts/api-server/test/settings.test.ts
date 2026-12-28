@@ -60,8 +60,8 @@ test("settingsStore: маскировка, сохранение коммента
   assert.equal(view.binance.apiSecret.mask, "…BBBB");
   assert.ok(!JSON.stringify(view).includes(apiKey));
   assert.ok(!JSON.stringify(view).includes(apiSecret));
-  assert.equal(view.paidAi.model, null);
   assert.equal(view.paidAi.defaultModel, "google/gemini-2.5-flash");
+  assert.equal("model" in view.paidAi, false);
 
   store.markBinanceKeysChanged();
   assert.equal(store.isBinanceKeysChanged(), true);
@@ -78,8 +78,9 @@ test("settingsStore: маскировка, сохранение коммента
   assert.equal(view.freeAi.gemini.mask, "…1234");
   assert.equal(view.freeAi.openrouter.mask, "…1234");
   assert.equal(view.paidAi.openrouterKey.mask, "…5678");
-  assert.equal(view.paidAi.model, "openai/gpt-4o-mini");
+  assert.equal("model" in view.paidAi, false);
   assert.ok(!JSON.stringify(view).includes("sk-or-v1-"));
+  assert.ok(!JSON.stringify(view).includes("openai/gpt-4o-mini"));
 
   // Удаление значения очищает переменную и в .env.live, и в process.env.
   store.updateEnvValues({ GROQ_API_KEY: "" });
@@ -259,37 +260,44 @@ test("режим сайта FREE/PRO и статус hostedSite", async () => {
   assert.equal(status.maxActivePairs, 1);
 });
 
-test("платный AI: только в PRO, ключ только серверный, модель из настроек", async () => {
+test("AI-разбор: только в PRO, ключ только серверный, модель из запроса", async () => {
   const siteMode = await import("../src/lib/siteMode.ts");
   const manualAi = await import("../src/lib/manualAi.ts");
 
   setEnv("PAID_AI_OPENROUTER_API_KEY", "");
-  setEnv("PAID_AI_OPENROUTER_MODEL", "test/paid-model");
+  // Старая переменная больше не управляет моделью платного AI.
+  setEnv("PAID_AI_OPENROUTER_MODEL", "test/old-env-model");
+  setEnv("GEMINI_API_KEY", "server-gemini-key-free-provider");
 
   const noFetch = (async () => {
-    throw new Error("fetch не должен вызываться");
+    throw new Error("fetch не должен вызываться в FREE или без ключа");
   }) as typeof fetch;
 
   siteMode.setSiteMode("free");
   try {
-    await assert.rejects(
-      () =>
-        manualAi.analyzeManualOrderImage(
-          {
-            prompt: "разбери график",
-            imageDataUrl: DATA_URL,
-            provider: "openrouter_paid",
-          },
-          noFetch,
-        ),
-      (e: unknown) => e instanceof manualAi.ManualAiError && e.status === 403,
-    );
-
+    // В FREE запрещены все автоматические провайдеры (только ручной сценарий).
+    for (const provider of ["gemini", "openrouter", "groq", "openrouter_paid"]) {
+      await assert.rejects(
+        () =>
+          manualAi.analyzeManualOrderImage(
+            { prompt: "разбери график", imageDataUrl: DATA_URL, provider },
+            noFetch,
+          ),
+        (e: unknown) => e instanceof manualAi.ManualAiError && e.status === 403,
+      );
+    }
     assert.equal(manualAi.resolveManualAiProvider("openrouter_paid"), "openrouter_paid");
     assert.equal(manualAi.manualAiPaidAvailable(), false);
+    assert.equal(manualAi.manualAiStatus().automaticAvailable, false);
 
     siteMode.setSiteMode("pro");
     assert.equal(manualAi.manualAiPaidAvailable(), true);
+    const proStatus = manualAi.manualAiStatus();
+    assert.equal(proStatus.automaticAvailable, true);
+    assert.equal(proStatus.quota.unlimited, true);
+    assert.equal(proStatus.paidDefaultModel, "google/gemini-2.5-flash");
+    assert.ok(proStatus.paidModelPresets.includes("google/gemini-2.5-flash"));
+    assert.ok(manualAi.manualAiStatus().quota.limit === 0);
 
     await assert.rejects(
       () =>
@@ -321,31 +329,172 @@ test("платный AI: только в PRO, ключ только сервер
       );
     }) as typeof fetch;
 
-    const result = await manualAi.analyzeManualOrderImage(
+    // Модель по умолчанию google/gemini-2.5-flash, старый env-параметр игнорируется.
+    let result = await manualAi.analyzeManualOrderImage(
       {
         prompt: "разбери график",
         imageDataUrl: DATA_URL,
         provider: "openrouter_paid",
-        // Браузер не должен уметь подменить платный ключ.
+        // Браузер не должен уметь подменить серверный ключ.
         apiKey: "browser-key-should-be-ignored",
-      },
+      } as any,
       fetchMock,
     );
     assert.equal(result.provider, "openrouter_paid");
-    assert.equal(result.model, "test/paid-model");
+    assert.equal(result.model, "google/gemini-2.5-flash");
     assert.equal(result.text, "{\"direction\":\"WAIT\"}");
     assert.match(capturedUrl, /openrouter\.ai\/api\/v1\/chat\/completions$/);
-    const headers = capturedInit?.headers as Record<string, string>;
+    let headers = capturedInit?.headers as Record<string, string>;
     assert.equal(headers.Authorization, "Bearer server-paid-key-123");
-    const body = JSON.parse(String(capturedInit?.body));
-    assert.equal(body.model, "test/paid-model");
+    let body = JSON.parse(String(capturedInit?.body));
+    assert.equal(body.model, "google/gemini-2.5-flash");
     assert.ok(!JSON.stringify(capturedInit).includes("browser-key-should-be-ignored"));
+    assert.ok(!JSON.stringify(capturedInit).includes("test/old-env-model"));
 
-    setEnv("PAID_AI_OPENROUTER_MODEL", undefined);
+    // Модель выбирается в диалоге и приходит в запросе.
+    result = await manualAi.analyzeManualOrderImage(
+      {
+        prompt: "разбери график",
+        imageDataUrl: DATA_URL,
+        provider: "openrouter_paid",
+        model: "openai/gpt-4o-mini",
+      },
+      fetchMock,
+    );
+    assert.equal(result.model, "openai/gpt-4o-mini");
+    body = JSON.parse(String(capturedInit?.body));
+    assert.equal(body.model, "openai/gpt-4o-mini");
     assert.equal(manualAi.manualAiDefaultModel("openrouter_paid"), "google/gemini-2.5-flash");
+
+    // Бесплатный провайдер в PRO-режиме сайта доступен без квоты.
+    const geminiFetchMock = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "{\"direction\":\"LONG\"}" }] }, finishReason: "STOP" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+    result = await manualAi.analyzeManualOrderImage(
+      {
+        prompt: "разбери график",
+        imageDataUrl: DATA_URL,
+        provider: "gemini",
+      },
+      geminiFetchMock,
+    );
+    assert.equal(result.provider, "gemini");
+    assert.equal(result.quota.unlimited, true);
   } finally {
+    setEnv("PAID_AI_OPENROUTER_API_KEY", undefined);
+    setEnv("PAID_AI_OPENROUTER_MODEL", undefined);
+    setEnv("GEMINI_API_KEY", undefined);
     siteMode.setSiteMode("free");
   }
+});
+
+test("лицензия: paid_days_total и возврат в FREE при истечении/отзыве/неактивной", async () => {
+  const crypto = await import("node:crypto");
+  const license = await import("../src/lib/license.ts");
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const pubPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+  const installationId = "install-license-test";
+
+  const b64url = (value: Buffer | string) =>
+    Buffer.from(value).toString("base64url");
+
+  function makeToken(payloadOverrides: Record<string, unknown> = {}, signKey = privateKey): string {
+    const payload = {
+      v: 1,
+      iss: "ai-chart.duckdns.org",
+      edition: "pro",
+      sub: 12345,
+      username: "tester",
+      installation_id: installationId,
+      paid_until: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+      max_active_pairs: 66,
+      paid_days_total: 7,
+      iat: Math.floor(Date.now() / 1000),
+      ...payloadOverrides,
+    };
+    const raw = Buffer.from(JSON.stringify(payload), "utf8");
+    const payloadPart = b64url(raw);
+    const sig = crypto.sign(null, raw, signKey);
+    return `${payloadPart}.${b64url(sig)}`;
+  }
+
+  // Нет токена -> FREE-поведение (1 пара, ручные заявки разрешены).
+  let st = license.evaluateLicenseSnapshot({ installation_id: installationId }, pubPem);
+  assert.equal(st.status, "unlicensed");
+  assert.equal(st.licensed, false);
+  assert.equal(st.canStartNewEntries, true);
+  assert.equal(st.maxActivePairs, 1);
+  assert.equal(st.paidDaysTotal, null);
+
+  function stateFor(token: string, extra: Record<string, unknown> = {}) {
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[0], "base64url").toString("utf8"),
+    );
+    return { installation_id: installationId, token, payload, ...extra };
+  }
+
+  // Активная лицензия -> PRO, paid_days_total из подписанного токена.
+  const activeToken = makeToken();
+  st = license.evaluateLicenseSnapshot(stateFor(activeToken), pubPem);
+  assert.equal(st.status, "active");
+  assert.equal(st.licensed, true);
+  assert.equal(st.canStartNewEntries, true);
+  assert.equal(st.maxActivePairs, 66);
+  assert.equal(st.paidDaysTotal, 7);
+
+  // Истёкшая лицензия -> обычный FREE (1 пара, ручные заявки разрешены).
+  st = license.evaluateLicenseSnapshot(
+    stateFor(makeToken({ paid_until: "2020-01-01T00:00:00.000Z" })),
+    pubPem,
+  );
+  assert.equal(st.status, "expired");
+  assert.equal(st.edition, "pro");
+  assert.equal(st.licensed, false);
+  assert.equal(st.canStartNewEntries, true);
+  assert.equal(st.maxActivePairs, 1);
+
+  // Отозванная установка -> FREE-поведение.
+  st = license.evaluateLicenseSnapshot(
+    stateFor(activeToken, { revoked_at: new Date().toISOString() }),
+    pubPem,
+  );
+  assert.equal(st.status, "revoked");
+  assert.equal(st.licensed, false);
+  assert.equal(st.canStartNewEntries, true);
+  assert.equal(st.maxActivePairs, 1);
+
+  // Некорректная подпись/чужой installation_id -> invalid + FREE-поведение.
+  const otherKey = crypto.generateKeyPairSync("ed25519").privateKey;
+  st = license.evaluateLicenseSnapshot(
+    stateFor(makeToken({}, otherKey)),
+    pubPem,
+  );
+  assert.equal(st.status, "invalid");
+  assert.equal(st.licensed, false);
+  assert.equal(st.canStartNewEntries, true);
+  assert.equal(st.maxActivePairs, 1);
+
+  st = license.evaluateLicenseSnapshot(
+    { ...stateFor(activeToken), installation_id: "install-other" },
+    pubPem,
+  );
+  assert.equal(st.status, "invalid");
+  assert.equal(st.licensed, false);
+  assert.equal(st.maxActivePairs, 1);
+
+  // Старый токен без paid_days_total -> активен, paidDaysTotal = null (квота 0).
+  st = license.evaluateLicenseSnapshot(
+    stateFor(makeToken({ paid_days_total: undefined })),
+    pubPem,
+  );
+  assert.equal(st.status, "active");
+  assert.equal(st.licensed, true);
+  assert.equal(st.paidDaysTotal, null);
 });
 
 test("HTTP /api/settings: защита, маскировка, ключи и переключатель режима", async () => {
@@ -490,7 +639,7 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     assert.equal(r.status, 200);
     assert.equal(r.body.binance.apiKey.configured, false);
 
-    // AI-ключи: неизвестное поле 404, валидация 400, сохранение/удаление.
+    // AI-ключи: в FREE неизвестное поле 404, известные поля 403 (только в PRO).
     r = await request("/api/settings/ai/unknown", {
       method: "PUT",
       headers: authHeaders,
@@ -498,6 +647,34 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     });
     assert.equal(r.status, 404);
 
+    r = await request("/api/settings/ai/gemini", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: "GeminiKey_Test_1234" }),
+    });
+    assert.equal(r.status, 403);
+
+    r = await request("/api/settings/ai/gemini", {
+      method: "DELETE",
+      headers: { Cookie: cookie },
+    });
+    assert.equal(r.status, 403);
+
+    // Переключение Free/PRO сразу отражается в /api/license/status.
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ edition: "pro" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.ok, true);
+    assert.equal(r.body.mode.edition, "pro");
+    assert.equal(r.body.mode.maxActivePairs, 66);
+    let lic = await request("/api/license/status");
+    assert.equal(lic.body.edition, "pro");
+    assert.equal(lic.body.maxActivePairs, 66);
+
+    // В PRO: валидация 400, сохранение/удаление, поля модели больше нет (404).
     r = await request("/api/settings/ai/gemini", {
       method: "PUT",
       headers: authHeaders,
@@ -520,8 +697,16 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
       headers: authHeaders,
       body: JSON.stringify({ value: "openai/gpt-4o-mini" }),
     });
+    assert.equal(r.status, 404);
+
+    r = await request("/api/settings/ai/openrouter_paid", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ value: "sk-or-v1-paidkey1234" }),
+    });
     assert.equal(r.status, 200);
-    assert.equal(r.body.paidAi.model, "openai/gpt-4o-mini");
+    assert.equal(r.body.paidAi.openrouterKey.mask, "…1234");
+    assert.equal("model" in r.body.paidAi, false);
 
     r = await request("/api/settings/ai/gemini", {
       method: "DELETE",
@@ -529,20 +714,6 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.freeAi.gemini.configured, false);
-
-    // Переключение Free/PRO сразу отражается в /api/license/status.
-    r = await request("/api/settings/mode", {
-      method: "PUT",
-      headers: authHeaders,
-      body: JSON.stringify({ edition: "pro" }),
-    });
-    assert.equal(r.status, 200);
-    assert.equal(r.body.ok, true);
-    assert.equal(r.body.mode.edition, "pro");
-    assert.equal(r.body.mode.maxActivePairs, 66);
-    let lic = await request("/api/license/status");
-    assert.equal(lic.body.edition, "pro");
-    assert.equal(lic.body.maxActivePairs, 66);
 
     r = await request("/api/settings/mode", {
       method: "PUT",

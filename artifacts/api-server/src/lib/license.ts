@@ -3,7 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { PROJECT_ROOT } from "../botPaths";
-import { APP_EDITION, LICENSE_PUBLIC_KEY_PEM, SITE_ADMIN_MODE } from "../edition";
+import { LICENSE_PUBLIC_KEY_PEM, SITE_ADMIN_MODE } from "../edition";
 import { getSiteMode } from "./siteMode";
 
 /**
@@ -37,10 +37,12 @@ export interface LicensePayload {
   installation_id: string;
   paid_until: string;
   max_active_pairs: number;
+  /** Сумма оплаченных дней (1 USDT = 1 день); 10 использований free-AI за день. */
+  paid_days_total?: number;
   iat: number;
 }
 
-interface StoredLicense {
+export interface StoredLicense {
   installation_id: string;
   device_name?: string;
   token?: string;
@@ -62,6 +64,8 @@ export interface LicenseStatus {
   canStartNewEntries: boolean;
   maxActivePairs: number;
   paidUntil: string | null;
+  /** Сумма оплаченных дней по лицензии (для квоты free-AI: дни × 10). */
+  paidDaysTotal: number | null;
   telegramId: number | null;
   username: string;
   installationId: string | null;
@@ -146,9 +150,9 @@ function loadOrInitInstallation(): StoredLicense {
   const file = licenseFilePath();
   const exists = fs.existsSync(file);
   const state = readStored();
-  // Для PRO сохраняем installation_id сразу, чтобы он не менялся между
-  // перезапусками, даже если пользователь ещё не ввёл код активации.
-  if (APP_EDITION === "pro" && !exists) {
+  // В клиентских сборках (free и paid) сохраняем installation_id сразу, чтобы
+  // он не менялся между перезапусками, даже если код активации ещё не введён.
+  if (!SITE_ADMIN_MODE && !exists) {
     writeStored(state);
   }
   return state;
@@ -158,11 +162,15 @@ function decodeBase64Url(value: string): Buffer {
   return Buffer.from(String(value || ""), "base64url");
 }
 
-function verifyLicenseToken(token: string, installationId: string): LicensePayload | null {
-  if (!LICENSE_PUBLIC_KEY_PEM || !token || token.split(".").length !== 2) return null;
+function verifyLicenseToken(
+  token: string,
+  installationId: string,
+  publicKeyPem: string = LICENSE_PUBLIC_KEY_PEM,
+): LicensePayload | null {
+  if (!publicKeyPem || !token || token.split(".").length !== 2) return null;
   const [payloadPart, sigPart] = token.split(".");
   try {
-    const publicKey = crypto.createPublicKey(LICENSE_PUBLIC_KEY_PEM);
+    const publicKey = crypto.createPublicKey(publicKeyPem);
     const ok = crypto.verify(
       null,
       decodeBase64Url(payloadPart),
@@ -181,6 +189,11 @@ function verifyLicenseToken(token: string, installationId: string): LicensePaylo
     }
     const maxPairs = Number(payload.max_active_pairs);
     if (!Number.isFinite(maxPairs) || maxPairs < 1) return null;
+    if (payload.paid_days_total !== undefined) {
+      const total = Number(payload.paid_days_total);
+      if (!Number.isFinite(total) || total < 0) return null;
+      payload.paid_days_total = Math.trunc(total);
+    }
     return payload;
   } catch {
     return null;
@@ -196,6 +209,7 @@ function freeStatus(hostedSite = false): LicenseStatus {
     canStartNewEntries: true,
     maxActivePairs: 1,
     paidUntil: null,
+    paidDaysTotal: null,
     telegramId: null,
     username: "",
     installationId: null,
@@ -207,8 +221,8 @@ function freeStatus(hostedSite = false): LicenseStatus {
     manageUrl: hostedSite ? "/settings" : MANAGE_URL,
     serviceUrl: serviceUrl(),
     message: hostedSite
-      ? "Free-режим сайта: одновременно доступна одна активная пара. Переключить режим можно в настройках."
-      : "Free-версия: одновременно доступна одна активная пара.",
+      ? "Free-режим сайта: одновременно доступна одна активная пара, ИИ — только вручную. Переключить режим можно в настройках."
+      : "Free-режим: одновременно доступна одна активная пара, ИИ — только вручную.",
   };
 }
 
@@ -221,6 +235,7 @@ function hostedProStatus(): LicenseStatus {
     canStartNewEntries: true,
     maxActivePairs: 66,
     paidUntil: null,
+    paidDaysTotal: null,
     telegramId: null,
     username: "",
     installationId: null,
@@ -235,16 +250,23 @@ function hostedProStatus(): LicenseStatus {
   };
 }
 
-function evaluatePro(): LicenseStatus {
-  const state = loadOrInitInstallation();
+/**
+ * Оценка сохранённой лицензии без обращения к файлам/сети. Используется в
+ * evaluatePro() и в тестах (с отдельным публичным ключом).
+ */
+export function evaluateLicenseSnapshot(
+  state: StoredLicense,
+  publicKeyPem: string = LICENSE_PUBLIC_KEY_PEM,
+): LicenseStatus {
   const base: LicenseStatus = {
     edition: "pro",
     hostedSite: false,
     status: "unlicensed",
     licensed: false,
-    canStartNewEntries: false,
-    maxActivePairs: 0,
+    canStartNewEntries: true,
+    maxActivePairs: 1,
     paidUntil: null,
+    paidDaysTotal: null,
     telegramId: null,
     username: "",
     installationId: state.installation_id,
@@ -258,50 +280,62 @@ function evaluatePro(): LicenseStatus {
     message: null,
   };
 
+  const trialFreeNote =
+    "Доступен FREE-режим: 1 активная пара, ручной ИИ, ручные заявки.";
+
   if (!state.token || !state.payload) {
     if (state.revoked_at) {
       return {
         ...base,
         status: "revoked",
         message:
-          "Лицензия PRO отвязана от этой установки. Получите новый код активации в кабинете /pro и активируйте его.",
+          `Лицензия PRO отвязана от этой установки. ${trialFreeNote} ` +
+          "Получите новый код активации в кабинете /pro и активируйте его.",
       };
     }
     return {
       ...base,
       status: "unlicensed",
       message:
-        "PRO-версия не активирована. Получите код активации в кабинете /pro и введите его в панели «Лицензия».",
+        `PRO-версия не активирована. ${trialFreeNote} ` +
+        "Получите код активации в кабинете /pro и введите его в панели «Лицензия».",
     };
   }
 
-  const payload = verifyLicenseToken(state.token, state.installation_id);
+  const payload = verifyLicenseToken(state.token, state.installation_id, publicKeyPem);
   if (!payload) {
     return {
       ...base,
       status: "invalid",
       message:
-        "Файл лицензии повреждён или подпись не совпадает. Активируйте PRO заново новым кодом из /pro.",
+        `Файл лицензии повреждён или подпись не совпадает. ${trialFreeNote} ` +
+        "Активируйте PRO заново новым кодом из /pro.",
     };
   }
 
   const paidUntil = payload.paid_until;
   const paidUntilMs = Date.parse(paidUntil);
+  const paidDaysTotal =
+    typeof payload.paid_days_total === "number" && Number.isFinite(payload.paid_days_total)
+      ? Math.max(0, Math.trunc(payload.paid_days_total))
+      : null;
   const activeBase = {
     ...base,
     paidUntil,
+    paidDaysTotal,
     telegramId: Number.isFinite(Number(payload.sub)) ? Number(payload.sub) : null,
     username: String(payload.username || ""),
-    maxActivePairs: Math.max(1, Math.min(66, Math.trunc(Number(payload.max_active_pairs) || 66))),
   };
 
   if (state.revoked_at) {
     return {
       ...activeBase,
       status: "revoked",
-      maxActivePairs: 0,
+      canStartNewEntries: true,
+      maxActivePairs: 1,
       message:
-        "Установка отвязана в кабинете /pro. Новые входы и запуск пар заблокированы; управление открытыми позициями, Stop/Kill, закрытие и TP/SL продолжают работать.",
+        `Установка отвязана в кабинете /pro. ${trialFreeNote} ` +
+        "Управление открытыми позициями, Stop/Kill, закрытие и TP/SL продолжают работать.",
     };
   }
 
@@ -310,27 +344,35 @@ function evaluatePro(): LicenseStatus {
       ...activeBase,
       status: "expired",
       licensed: false,
-      canStartNewEntries: false,
-      maxActivePairs: 0,
+      canStartNewEntries: true,
+      maxActivePairs: 1,
       message:
-        "Срок лицензии PRO истёк. Новые входы и запуск пар заблокированы; открытые позиции, Stop/Kill, закрытие и TP/SL продолжают работать. Продлите доступ в /pro.",
+        `Срок лицензии PRO истёк. ${trialFreeNote} ` +
+        "Продлите доступ в /pro. Управление открытыми позициями, Stop/Kill, закрытие и TP/SL продолжают работать.",
     };
   }
 
+  const maxPairs = Math.max(1, Math.min(66, Math.trunc(Number(payload.max_active_pairs) || 66)));
   return {
     ...activeBase,
     status: "active",
     licensed: true,
     canStartNewEntries: true,
-    message: `Лицензия PRO активна до ${paidUntil}. Доступно пар одновременно: ${activeBase.maxActivePairs}.`,
+    maxActivePairs: maxPairs,
+    message: `Лицензия PRO активна до ${paidUntil}. Доступно пар одновременно: ${maxPairs}.`,
   };
+}
+
+function evaluatePro(): LicenseStatus {
+  return evaluateLicenseSnapshot(loadOrInitInstallation(), LICENSE_PUBLIC_KEY_PEM);
 }
 
 export function licenseStatus(): LicenseStatus {
   if (SITE_ADMIN_MODE) {
     return getSiteMode() === "pro" ? hostedProStatus() : freeStatus(true);
   }
-  if (APP_EDITION !== "pro") return freeStatus();
+  // В клиентских сборках (free и paid) действует единая логика: активная
+  // лицензия — PRO, иначе FREE (1 пара, ручной ИИ, ручные заявки).
   return evaluatePro();
 }
 
@@ -380,9 +422,9 @@ function savePayload(state: StoredLicense, token: string, payload: LicensePayloa
 }
 
 export async function activateLicenseCode(codeRaw: string): Promise<LicenseStatus> {
-  if (APP_EDITION !== "pro") {
+  if (SITE_ADMIN_MODE) {
     throw new Error(
-      "Это Free-версия. PRO-версия с доступом ко всем 66 парам доступна на ai-chart.duckdns.org/pro.",
+      "На сайте режим Free/PRO переключается в /settings; код активации вводится в локальной версии.",
     );
   }
   const code = String(codeRaw || "").trim();
@@ -437,7 +479,7 @@ export async function activateLicenseCode(codeRaw: string): Promise<LicenseStatu
 let checkInFlight: Promise<LicenseStatus> | null = null;
 
 export async function checkLicenseOnline(): Promise<LicenseStatus> {
-  if (APP_EDITION !== "pro") return licenseStatus();
+  if (SITE_ADMIN_MODE) return licenseStatus();
   if (checkInFlight) return checkInFlight;
   checkInFlight = (async () => {
     const state = loadOrInitInstallation();
@@ -507,11 +549,6 @@ export function startLicenseMonitor(): () => void {
     console.log(
       `[license] hostedSite=true edition=${s.edition} maxActivePairs=${s.maxActivePairs} (managed in /settings)`,
     );
-    return () => {};
-  }
-  if (APP_EDITION !== "pro") {
-    const s = licenseStatus();
-    console.log(`[license] edition=${s.edition} maxActivePairs=${s.maxActivePairs}`);
     return () => {};
   }
   const tick = () => {

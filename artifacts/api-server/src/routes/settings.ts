@@ -9,7 +9,6 @@ import {
   markBinanceKeysChanged,
   updateEnvValuesForEnv,
   validApiKey,
-  validModel,
   type AiSettingField,
 } from "../lib/settingsStore";
 import {
@@ -262,6 +261,11 @@ function parseAiField(raw: unknown): AiSettingField | null {
     : null;
 }
 
+function aiSettingsAllowed(): boolean {
+  const lic = licenseStatus();
+  return lic.edition === "pro" && lic.licensed && lic.canStartNewEntries;
+}
+
 router.put("/ai/:field", (req, res) => {
   if (!jsonOnly(req, res)) return;
   const field = parseAiField(req.params.field);
@@ -269,21 +273,19 @@ router.put("/ai/:field", (req, res) => {
     res.status(404).json({ ok: false, error: "Неизвестное поле настроек AI." });
     return;
   }
+  if (!aiSettingsAllowed()) {
+    res.status(403).json({
+      ok: false,
+      error: "Настройки AI доступны только в PRO (активная лицензия или PRO-режим сайта).",
+    });
+    return;
+  }
   const value = String(req.body?.value ?? "").trim();
   if (!value) {
     res.status(400).json({ ok: false, error: "Значение не может быть пустым." });
     return;
   }
-  if (field === "paid_model") {
-    if (!validModel(value)) {
-      res.status(400).json({
-        ok: false,
-        error:
-          "Некорректная модель. Пример: google/gemini-2.5-flash (латиница, цифры, / . : @ + - _).",
-      });
-      return;
-    }
-  } else if (!validApiKey(value)) {
+  if (!validApiKey(value)) {
     res.status(400).json({
       ok: false,
       error:
@@ -306,6 +308,13 @@ router.delete("/ai/:field", (req, res) => {
   const field = parseAiField(req.params.field);
   if (!field) {
     res.status(404).json({ ok: false, error: "Неизвестное поле настроек AI." });
+    return;
+  }
+  if (!aiSettingsAllowed()) {
+    res.status(403).json({
+      ok: false,
+      error: "Настройки AI доступны только в PRO (активная лицензия или PRO-режим сайта).",
+    });
     return;
   }
   try {

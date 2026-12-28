@@ -15,6 +15,8 @@ process.env.BOT_SETTINGS_DIR = path.join(TMP_DIR, "data");
 process.env.GLOBAL_LIMITS_FILE_PATH = path.join(TMP_DIR, "data", "global_limits_live.json");
 process.env.MAX_CHAIN_LEGS_FILE = path.join(TMP_DIR, "data", "max_chain_legs.json");
 process.env.BOT_SETTINGS_SKIP_DB = "1";
+const SITE_FILE = path.join(TMP_DIR, "site_mode_live.json");
+process.env.SITE_MODE_FILE = SITE_FILE;
 process.env.SETTINGS_PASSWORD = "Test-Password-123";
 process.env.SETTINGS_ADMIN_TOKEN = "admin-token-abc";
 delete process.env.SETTINGS_SESSION_SECRET;
@@ -23,6 +25,7 @@ delete process.env.SETTINGS_SESSION_TTL_SEC;
 fs.mkdirSync(ENV_DIR, { recursive: true });
 fs.mkdirSync(CONFIG_DIR, { recursive: true });
 fs.writeFileSync(path.join(CONFIG_DIR, "config_dummy.yaml"), "symbol: DUMMY\nleverage: 10\n");
+fs.rmSync(SITE_FILE, { force: true });
 
 test("HTTP /api/settings: manual-defaults публичный, bots, binance/:env", async () => {
   const express = (await import("express")).default;
@@ -138,6 +141,57 @@ test("HTTP /api/settings: manual-defaults публичный, bots, binance/:env
       body: JSON.stringify({ settings: { no_such_key: 1 } }),
     });
     assert.equal(r.status, 400);
+
+    // AI-настройки в FREE заблокированы (только в PRO).
+    r = await request("/api/settings/ai/gemini", {
+      method: "PUT",
+      headers: authed,
+      body: JSON.stringify({ value: "GeminiKey_Test_1234" }),
+    });
+    assert.equal(r.status, 403);
+    r = await request("/api/settings/ai/gemini", {
+      method: "DELETE",
+      headers: authed,
+    });
+    assert.equal(r.status, 403);
+
+    // В PRO(saved через переключатель сайта) AI-ключи сохраняются, а поля модели нет.
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authed,
+      body: JSON.stringify({ edition: "pro" }),
+    });
+    assert.equal(r.status, 200);
+
+    r = await request("/api/settings/ai/paid_model", {
+      method: "PUT",
+      headers: authed,
+      body: JSON.stringify({ value: "openai/gpt-4o-mini" }),
+    });
+    assert.equal(r.status, 404);
+
+    r = await request("/api/settings/ai/gemini", {
+      method: "PUT",
+      headers: authed,
+      body: JSON.stringify({ value: "GeminiKey_Test_1234" }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.freeAi.gemini.mask, "…1234");
+    assert.ok(!r.text.includes("GeminiKey_Test_1234"));
+
+    r = await request("/api/settings/ai/gemini", {
+      method: "DELETE",
+      headers: authed,
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.freeAi.gemini.configured, false);
+
+    r = await request("/api/settings/mode", {
+      method: "PUT",
+      headers: authed,
+      body: JSON.stringify({ edition: "free" }),
+    });
+    assert.equal(r.status, 200);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

@@ -16,7 +16,6 @@ export const AI_FIELD_ENV = {
   groq: "GROQ_API_KEY",
   openrouter_free: "OPENROUTER_API_KEY",
   openrouter_paid: "PAID_AI_OPENROUTER_API_KEY",
-  paid_model: "PAID_AI_OPENROUTER_MODEL",
 } as const;
 
 export type AiSettingField = keyof typeof AI_FIELD_ENV;
@@ -180,7 +179,6 @@ export interface AiSettingsView {
 
 export interface PaidAiSettingsView {
   openrouterKey: MaskedField;
-  model: string | null;
   defaultModel: string;
 }
 
@@ -225,7 +223,6 @@ export function binanceEnvironmentsView(): BinanceEnvironmentsView {
 }
 
 export function appSettingsView(): AppSettingsView {
-  const model = currentValue(AI_FIELD_ENV.paid_model);
   const binanceEnvs = binanceEnvironmentsView();
   const current = BOT_ENV === "testnet" ? binanceEnvs.testnet : binanceEnvs.live;
   return {
@@ -238,7 +235,6 @@ export function appSettingsView(): AppSettingsView {
     },
     paidAi: {
       openrouterKey: maskedField(AI_FIELD_ENV.openrouter_paid),
-      model: model || null,
       defaultModel: PAID_AI_DEFAULT_MODEL,
     },
   };

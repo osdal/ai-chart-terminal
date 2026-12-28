@@ -5,7 +5,7 @@
 #  Free: одна активная пара одновременно, только ручные заявки, без авто-трейда.
 #  PRO:  все 66 пар одновременно после активации лицензии в дашборде.
 #  Требования: docker, docker compose v2, python3.
-#  Ключи Binance и AI вводятся на защищённой странице /settings после установки.
+#  Ключи Binance и (в PRO) ключи AI вводятся на защищённой странице /settings после установки.
 # ============================================================
 
 # ---------- 0. Риск-предупреждение и подтверждение ----------
@@ -247,7 +247,7 @@ fi
 echo ""
 echo "Дальше:"
 echo "  0. Открой http://localhost:5276/settings и войди паролем /settings."
-echo "     Там задаются ключи Binance, бесплатный AI (Gemini/Groq/OpenRouter-free) и платный AI."
+echo "     Там задаются ключи Binance; ключи AI (Gemini/Groq/OpenRouter-free и OpenRouter PRO) доступны в PRO."
 echo "  1. Ключи Binance применяются к ботам после перезапуска (Stop/Start или «Перезапустить всех»)."
 if [ "$EDITION" = "pro" ]; then
   echo "  2. Оплатите доступ USDT BEP20 на https://ai-chart.duckdns.org/pro/, получите код"

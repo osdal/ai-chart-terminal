@@ -14,7 +14,7 @@ import {
 } from "../lib/manualOrders";
 import { startBotProcess } from "./bots";
 import { logger } from "../lib/logger";
-import { analyzeManualOrderImage, ManualAiError } from "../lib/manualAi";
+import { analyzeManualOrderImage, manualAiStatus, ManualAiError } from "../lib/manualAi";
 import { licenseBlockMessage, licenseStatus } from "../lib/license";
 
 const router = Router();
@@ -238,6 +238,18 @@ router.get("/", async (req, res) => {
 });
 
 /** GET /api/manual-orders/:id — статус конкретной заявки (опрос из диалога). */
+/**
+ * GET /api/manual-orders/ai-status
+ * Доступность автоматического AI-разбора и остаток квоты бесплатного ИИ.
+ */
+router.get("/ai-status", (_req, res) => {
+  try {
+    return res.json({ ok: true, ...manualAiStatus() });
+  } catch (e: any) {
+    return res.status(500).json({ ok: false, error: e?.message || "failed" });
+  }
+});
+
 router.get("/:id", async (req, res) => {
   try {
     await ensureManualOrdersTable();
@@ -259,12 +271,12 @@ router.get("/:id", async (req, res) => {
 
 /**
  * POST /api/manual-orders/ai-analyze
- * { prompt, image_data_url, provider?, api_key?, model? }
+ * { prompt, image_data_url, provider?, model? }
  *
- * Опциональный автоматический AI-разбор графика через бесплатный
- * vision-провайдер (Gemini / OpenRouter / Groq). Это параллельный путь к
- * ручному сценарию Claude web: эндпоинт только возвращает текст ответа
- * модели, не создаёт заявку и не меняет ручной поток.
+ * Автоматический AI-разбор графика — только в PRO:
+ *  - openrouter_paid: ключ из /settings, модель из запроса, без квоты;
+ *  - gemini / openrouter / groq: ключи из /settings, 10 использований за $1 доната.
+ * В FREE возвращает 403 (только ручной сценарий). Заявку не создаёт.
  */
 router.post("/ai-analyze", async (req, res) => {
   try {
@@ -272,7 +284,7 @@ router.post("/ai-analyze", async (req, res) => {
     const prompt = String(b.prompt ?? "").trim();
     const imageDataUrl = String(b.image_data_url ?? b.imageDataUrl ?? "").trim();
     const provider = String(b.provider ?? "").trim();
-    const apiKey = String(b.api_key ?? b.apiKey ?? "").trim();
+    // Ключ из браузера игнорируется: ключи задаются только на /settings.
     const model = String(b.model ?? "").trim();
     if (!prompt) {
       return res.status(400).json({ ok: false, error: "prompt обязателен." });
@@ -284,7 +296,6 @@ router.post("/ai-analyze", async (req, res) => {
       prompt,
       imageDataUrl,
       provider: provider || undefined,
-      apiKey: apiKey || undefined,
       model: model || undefined,
     });
     return res.json({ ok: true, ...result });

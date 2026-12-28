@@ -1,18 +1,26 @@
 import { logger } from "./logger";
 import { licenseStatus } from "./license";
 import { PAID_AI_DEFAULT_MODEL } from "./settingsStore";
+import {
+  aiFreeQuotaInfo,
+  consumeAiFreeUse,
+  FREE_AI_USES_PER_DOLLAR,
+  type AiQuotaInfo,
+} from "./aiQuota";
 
 /**
  * Автоматический AI-разбор графика для диалога ручного входа.
  *
  * Сервер получает от дашборда уже готовый PNG (data URL) и тот же промпт,
- * который используется для ручного сценария Claude web, и пересылает их
- * одному из vision-провайдеров:
- *  - бесплатные: Gemini / OpenRouter-free / Groq;
- *  - платный PRO: отдельный ключ OpenRouter и выбранная в настройках модель.
- * Ручной сценарий при этом не меняется: эндпоинт только возвращает текст
- * ответа модели, а дашборд сам разбирает JSON и подставляет поля формы.
- * Ордер автоматически не отправляется.
+ * который используется в ручном сценарии, и пересылает их одному из
+ * vision-провайдеров:
+ *  - PRO OpenRouter: ключ PAID_AI_OPENROUTER_API_KEY из /settings, модель из
+ *    запроса (по умолчанию google/gemini-2.5-flash), без квоты;
+ *  - бесплатные (только PRO): Gemini / OpenRouter-free / Groq, ключи из
+ *    /settings, квота 10 успешных использований за каждый $1 доната.
+ * В FREE автоматический разбор запрещён (403): остаётся ручной сценарий.
+ * Эндпоинт только возвращает текст ответа модели, а дашборд сам разбирает
+ * JSON и подставляет поля формы. Ордер автоматически не отправляется.
  */
 export type ManualAiProvider = "gemini" | "openrouter" | "groq" | "openrouter_paid";
 
@@ -20,7 +28,6 @@ export interface ManualAiInput {
   prompt: string;
   imageDataUrl: string;
   provider?: string;
-  apiKey?: string;
   model?: string;
 }
 
@@ -28,6 +35,8 @@ export interface ManualAiResult {
   provider: ManualAiProvider;
   model: string;
   text: string;
+  /** Состояние квоты бесплатного ИИ после запроса (для отображения в UI). */
+  quota: AiQuotaInfo;
 }
 
 export class ManualAiError extends Error {
@@ -45,6 +54,12 @@ export const MANUAL_AI_PROVIDERS: ManualAiProvider[] = [
   ...MANUAL_AI_FREE_PROVIDERS,
   "openrouter_paid",
 ];
+export const MANUAL_AI_PAID_MODEL_PRESETS = [
+  PAID_AI_DEFAULT_MODEL,
+  "google/gemini-2.5-pro",
+  "openai/gpt-4o-mini",
+  "openai/gpt-4.1-mini",
+];
 export const MANUAL_AI_MAX_PROMPT_CHARS = 30000;
 export const MANUAL_AI_MAX_IMAGE_CHARS = 10 * 1024 * 1024;
 export const MANUAL_AI_TIMEOUT_MS = 75000;
@@ -61,7 +76,7 @@ export function manualAiDefaultModel(provider: ManualAiProvider): string {
     return (process.env.MANUAL_AI_OPENROUTER_MODEL || "google/gemma-3-27b-it:free").trim();
   }
   if (provider === "openrouter_paid") {
-    return (process.env.PAID_AI_OPENROUTER_MODEL || PAID_AI_DEFAULT_MODEL).trim();
+    return PAID_AI_DEFAULT_MODEL;
   }
   return (process.env.MANUAL_AI_GROQ_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
 }
@@ -84,6 +99,23 @@ export function manualAiPaidAvailable(): boolean {
   return lic.edition === "pro" && lic.licensed && lic.canStartNewEntries;
 }
 
+/**
+ * Состояние автоматического AI-разбора для диалога ручной заявки:
+ * доступность, список провайдеров, квота бесплатных провайдеров.
+ */
+export function manualAiStatus() {
+  const quota = aiFreeQuotaInfo();
+  return {
+    automaticAvailable: quota.automaticAvailable,
+    freeAiLimitPerDollar: FREE_AI_USES_PER_DOLLAR,
+    freeProviders: MANUAL_AI_FREE_PROVIDERS,
+    paidProvider: "openrouter_paid" as ManualAiProvider,
+    quota,
+    paidModelPresets: MANUAL_AI_PAID_MODEL_PRESETS,
+    paidDefaultModel: PAID_AI_DEFAULT_MODEL,
+  };
+}
+
 function isManualAiProvider(v: string): v is ManualAiProvider {
   return (MANUAL_AI_PROVIDERS as string[]).includes(v);
 }
@@ -91,7 +123,7 @@ function isManualAiProvider(v: string): v is ManualAiProvider {
 /**
  * Провайдер из запроса, либо первый, для которого на сервере задан ключ
  * (gemini → openrouter → groq). Если ключей нет, возвращаем gemini, чтобы
- * ошибка была понятной и предлагала ввести ключ в UI.
+ * ошибка была понятной и предлагала задать ключ в /settings.
  */
 export function resolveManualAiProvider(requested?: string): ManualAiProvider {
   const raw = String(requested ?? "").trim().toLowerCase();
@@ -171,13 +203,13 @@ function friendlyProviderHttpError(
   if (status === 429) {
     return new ManualAiError(
       429,
-      `${providerName}: превышен лимит бесплатного тарифа (429). Повторите позже или выберите другого провайдера. ${detail}`.trim(),
+      `${providerName}: превышен лимит запросов (429). Повторите позже или выберите другого провайдера. ${detail}`.trim(),
     );
   }
   if (status === 401 || status === 403) {
     return new ManualAiError(
       401,
-      `${providerName}: ключ API не принят (${status}). Проверьте ключ в настройках AI-разбора. ${detail}`.trim(),
+      `${providerName}: ключ API не принят (${status}). Проверьте ключ на странице /settings. ${detail}`.trim(),
     );
   }
   if (status === 404) {
@@ -373,9 +405,13 @@ async function callOpenAiCompatible(
 }
 
 /**
- * Отправляет промпт + изображение выбранному бесплатному vision-провайдеру.
- * Ключ берётся из запроса (введённый пользователем в браузере) либо из env:
- * GEMINI_API_KEY / GOOGLE_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY.
+ * Отправляет промпт + изображение выбранному vision-провайдеру.
+ * Доступен только при активном PRO (лицензия или PRO-режим сайта):
+ *  - openrouter_paid: ключ только из /settings (PAID_AI_OPENROUTER_API_KEY),
+ *    модель из запроса (по умолчанию google/gemini-2.5-flash), без квоты;
+ *  - gemini / openrouter / groq: ключи только из /settings, квота
+ *    10 успешных использований за каждый оплаченный $1 доната.
+ * В FREE автоматический разбор запрещён — остаётся ручной сценарий.
  */
 export async function analyzeManualOrderImage(
   input: ManualAiInput,
@@ -390,18 +426,22 @@ export async function analyzeManualOrderImage(
   }
   const image = parseManualAiImageDataUrl(input.imageDataUrl);
   const provider = resolveManualAiProvider(input.provider);
-  if (provider === "openrouter_paid" && !manualAiPaidAvailable()) {
+  const status = aiFreeQuotaInfo();
+  if (!status.automaticAvailable) {
     throw new ManualAiError(
       403,
-      "Платный AI (OpenRouter PRO) доступен только при активном PRO-режиме или действующей лицензии.",
+      "Автоматический AI-разбор доступен только в PRO. В FREE используйте ручной сценарий: скопируйте промпт и скриншот в свой ИИ и вставьте ответ. PRO подключается донатом USDT BEP20 и кодом активации из /pro.",
     );
   }
-  // Для платного OpenRouter ключ берётся только из настроек сервера:
-  // браузер не должен подменять его своим значением.
-  const apiKey =
-    provider === "openrouter_paid"
-      ? manualAiEnvKey(provider)
-      : String(input.apiKey ?? "").trim() || manualAiEnvKey(provider);
+  const isFreeProvider = provider !== "openrouter_paid";
+  if (isFreeProvider && !status.unlimited && status.remaining <= 0) {
+    throw new ManualAiError(
+      403,
+      `Лимит бесплатного ИИ исчерпан (${status.used} из ${status.limit}; 10 использований за каждый $1 доната). Используйте OpenRouter PRO со своим ключом в /settings или ручной сценарий.`,
+    );
+  }
+  // Ключи берутся только из настроек сервера (/settings); браузер их не подменяет.
+  const apiKey = manualAiEnvKey(provider);
   if (!apiKey) {
     const envName = provider === "gemini"
       ? "GEMINI_API_KEY"
@@ -412,9 +452,7 @@ export async function analyzeManualOrderImage(
           : "GROQ_API_KEY";
     throw new ManualAiError(
       400,
-      provider === "openrouter_paid"
-        ? `Не задан ключ платного AI. Добавьте PAID_AI_OPENROUTER_API_KEY на странице /settings.`
-        : `Не задан API-ключ для ${provider}. Введите ключ в настройках AI-разбора в дашборде или добавьте ${envName} в .env на сервере.`,
+      `Не задан API-ключ для ${provider}. Добавьте ${envName} на странице /settings.`,
     );
   }
   const model = String(input.model ?? "").trim() || manualAiDefaultModel(provider);
@@ -446,5 +484,7 @@ export async function analyzeManualOrderImage(
       fetchImpl,
     );
   }
-  return { provider, model, text };
+  // Списываем квоту только за успешный ответ провайдера.
+  const quota = isFreeProvider ? consumeAiFreeUse() : aiFreeQuotaInfo();
+  return { provider, model, text, quota };
 }

@@ -21,12 +21,14 @@ import {
   cancelManualOrder,
   createManualOrder,
   fetchBot,
+  fetchManualAiStatus,
   fetchManualOrder,
   fetchManualOrderDefaults,
   fetchMarketCandles,
   fetchTickerPrice,
   fetchTrades,
   type ManualAiProvider,
+  type ManualAiStatus,
   type ManualInvalidationCondition,
   type ManualOrder,
   type ManualOrderSide,
@@ -54,36 +56,42 @@ const DEFAULT_VOLUME_USD = 10;
 const MANUAL_UI_KEY = "manual_trade_dialog_ui_v1";
 const MANUAL_IMAGE_KEY = "manual_trade_dialog_image_v1";
 const MANUAL_SCROLL_KEY = "manual_trade_dialog_scroll_v1";
-const MANUAL_AI_API_KEY = "manual_trade_ai_api_v1";
+const MANUAL_AI_LEGACY_KEY = "manual_trade_ai_api_v1";
+const MANUAL_AI_SETTINGS_KEY = "manual_trade_ai_settings_v2";
 
-// Настройки автоматического бесплатного API-разбора (параллельно ручному
-// Claude web). Модель можно изменить; ключ хранится только в localStorage
-// браузера и не попадает в репозиторий/логи.
+// Настройки автоматического API-разбора (доступен только в PRO). Ключи
+// провайдеров задаются только на /settings и в браузере не хранятся — здесь
+// запоминаем лишь выбранного провайдера и модель.
 const AI_API_PROVIDER_INFO: Record<ManualAiProvider, { label: string; defaultModel: string }> = {
+  openrouter_paid: { label: "OpenRouter PRO (платный, по подписке)", defaultModel: "google/gemini-2.5-flash" },
   gemini: { label: "Gemini (Google AI Studio)", defaultModel: "gemini-flash-lite-latest" },
   openrouter: { label: "OpenRouter (free vision)", defaultModel: "google/gemma-3-27b-it:free" },
   groq: { label: "Groq (vision)", defaultModel: "meta-llama/llama-4-scout-17b-16e-instruct" },
-  // Платный OpenRouter: ключ и модель задаются на странице /settings,
-  // пустой defaultModel означает «взять модель из настроек сервера».
-  openrouter_paid: { label: "OpenRouter PRO (платный, по подписке)", defaultModel: "" },
 };
+
+const DEFAULT_PAID_MODEL_PRESETS = [
+  "google/gemini-2.5-flash",
+  "google/gemini-2.5-pro",
+  "openai/gpt-4o-mini",
+  "openai/gpt-4.1-mini",
+];
 
 const MANUAL_AI_FREE_PROVIDERS: ManualAiProvider[] = ["gemini", "openrouter", "groq"];
 
 interface ManualAiApiSettings {
   provider: ManualAiProvider;
   model: string;
-  apiKey: string;
 }
 
 function loadManualAiApiSettings(): ManualAiApiSettings {
   const fallback: ManualAiApiSettings = {
-    provider: "gemini",
-    model: AI_API_PROVIDER_INFO.gemini.defaultModel,
-    apiKey: "",
+    provider: "openrouter_paid",
+    model: AI_API_PROVIDER_INFO.openrouter_paid.defaultModel,
   };
+  // Удаляем устаревший ключ, который раньше сохранялся в localStorage.
+  storageRemove(MANUAL_AI_LEGACY_KEY);
   try {
-    const raw = storageGet(MANUAL_AI_API_KEY);
+    const raw = storageGet(MANUAL_AI_SETTINGS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<ManualAiApiSettings> | null;
     if (!parsed || typeof parsed !== "object") return fallback;
@@ -93,13 +101,10 @@ function loadManualAiApiSettings(): ManualAiApiSettings {
       || parsed.provider === "openrouter_paid"
       ? parsed.provider
       : fallback.provider;
-    const storedModel = typeof parsed.model === "string" && parsed.model.trim()
-      ? parsed.model
-      : AI_API_PROVIDER_INFO[provider].defaultModel;
+    const storedModel = typeof parsed.model === "string" ? parsed.model.trim() : "";
     return {
       provider,
-      model: provider === "openrouter_paid" ? "" : storedModel,
-      apiKey: provider === "openrouter_paid" ? "" : (typeof parsed.apiKey === "string" ? parsed.apiKey : ""),
+      model: storedModel || AI_API_PROVIDER_INFO[provider].defaultModel,
     };
   } catch {
     return fallback;
@@ -245,7 +250,7 @@ const PRICE_BOTTOM = 286;
 const VOL_TOP = 306;
 const VOL_BOTTOM = 378;
 
-// ── AI semi-auto helpers (free: local screenshot + prompt, manual Claude chat) ──
+// ── AI semi-auto helpers (local screenshot + prompt, manual AI chat / PRO API) ──
 
 type AiDirection = "LONG" | "SHORT" | "WAIT";
 type AiOrderType = "market" | "limit";
@@ -407,7 +412,7 @@ function parseAiPlainText(raw: string): { rec: AiRecommendation | null; error: s
   if (!direction) {
     return {
       rec: null,
-      error: "В ответе не найден JSON, и не удалось определить направление (LONG/SHORT/WAIT). Попросите Claude ответить строго JSON по схеме из промпта.",
+      error: "В ответе не найден JSON, и не удалось определить направление (LONG/SHORT/WAIT). Попросите ИИ ответить строго JSON по схеме из промпта.",
     };
   }
   const num = "([0-9]+(?:[.,][0-9]+)?)";
@@ -440,14 +445,14 @@ function parseAiPlainText(raw: string): { rec: AiRecommendation | null; error: s
       rec: null,
       error:
         "В ответе не найден JSON, а в тексте не удалось найти абсолютные цены SL/TP. " +
-        "Попросите Claude ответить строго JSON по схеме из промпта.",
+        "Попросите ИИ ответить строго JSON по схеме из промпта.",
     };
   }
   if (direction !== "WAIT" && orderType === "limit" && (limitPrice ?? entry) == null) {
     return {
       rec: null,
       error:
-        "Claude выбрал лимитный ордер, но в ответе нет цены лимита/entry. " +
+        "ИИ выбрал лимитный ордер, но в ответе нет цены лимита/entry. " +
         "Попросите указать конкретную цену входа.",
     };
   }
@@ -548,7 +553,7 @@ function parseAiRecommendation(raw: string): { rec: AiRecommendation | null; err
       return {
         rec: null,
         error:
-          "Не удалось разобрать JSON из ответа. Попросите Claude вернуть строго валидный JSON " +
+          "Не удалось разобрать JSON из ответа. Попросите ИИ вернуть строго валидный JSON " +
           "по схеме из промпта (без markdown и пояснений).",
       };
     }
@@ -613,7 +618,7 @@ function parseAiRecommendation(raw: string): { rec: AiRecommendation | null; err
     if (orderType === "limit" && (limitPrice ?? entry) == null) {
       return {
         rec: null,
-        error: "Claude выбрал лимитный ордер, но не указал цену лимита/entry. Попросите указать конкретную цену входа.",
+        error: "ИИ выбрал лимитный ордер, но не указал цену лимита/entry. Попросите указать конкретную цену входа.",
       };
     }
   }
@@ -1513,6 +1518,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   const [aiRec, setAiRec] = useState<AiRecommendation | null>(ui?.aiRec ?? null);
   const [aiApplied, setAiApplied] = useState<string | null>(ui?.aiApplied ?? null);
   const [aiApi, setAiApi] = useState<ManualAiApiSettings>(() => loadManualAiApiSettings());
+  const [aiStatus, setAiStatus] = useState<ManualAiStatus | null>(null);
   const [aiApiBusy, setAiApiBusy] = useState(false);
   const [aiApiError, setAiApiError] = useState<string | null>(null);
   const [aiApiMeta, setAiApiMeta] = useState<string | null>(null);
@@ -1522,26 +1528,32 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   timeframeRef.current = timeframe;
   const onOpenedRef = useRef(onOpened);
   onOpenedRef.current = onOpened;
+  const automaticAiAvailable = aiStatus ? aiStatus.automaticAvailable : paidAiAvailable;
 
-  // Сохраняем настройки бесплатного API-разбора отдельно от формы, чтобы они
+  const refreshAiStatus = async () => {
+    try {
+      const s = await fetchManualAiStatus();
+      setAiStatus(s);
+    } catch {
+      // Сервер недоступен — остаёмся на признаке PRO из статуса лицензии.
+    }
+  };
+
+  useEffect(() => {
+    void refreshAiStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol]);
+
+  useEffect(() => {
+    if (aiPanelOpen) void refreshAiStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiPanelOpen]);
+
+  // Сохраняем выбранного провайдера и модель отдельно от формы, чтобы они
   // не раздували снимок диалога и не смешивались с данными заявки.
   useEffect(() => {
-    storageSet(MANUAL_AI_API_KEY, JSON.stringify(aiApi));
+    storageSet(MANUAL_AI_SETTINGS_KEY, JSON.stringify(aiApi));
   }, [aiApi]);
-
-  // Если PRO-режим/лицензия стали недоступны, не оставляем выбранным платный
-  // провайдер — возвращаемся к бесплатному Gemini.
-  useEffect(() => {
-    if (!paidAiAvailable && aiApi.provider === "openrouter_paid") {
-      setAiApi((prev) => prev.provider === "openrouter_paid"
-        ? {
-            provider: "gemini",
-            model: AI_API_PROVIDER_INFO.gemini.defaultModel,
-            apiKey: prev.apiKey,
-          }
-        : prev);
-    }
-  }, [paidAiAvailable, aiApi.provider]);
 
   // Восстанавливаем сохранённый скриншот AI-панели после перезагрузки вкладки.
   useEffect(() => {
@@ -1977,7 +1989,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
     };
     const attempts: Array<() => Promise<void>> = aiPrompt
       ? [
-          // Основной вариант: PNG + промпт текстом — так его сразу можно отправить в чат Claude.
+          // Основной вариант: PNG + промпт текстом — так его сразу можно отправить в чат ИИ.
           () => shareFiles([imageFile], true),
           // Если приложение умеет принимать только файлы — PNG + TXT с промптом.
           () => shareFiles([imageFile, promptFile], true),
@@ -2002,7 +2014,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
     }
   };
 
-  const applyAiRawAnswer = (rawAnswer: string, sourceLabel = "Claude") => {
+  const applyAiRawAnswer = (rawAnswer: string, sourceLabel = "ИИ") => {
     setAiParseError(null);
     setAiApplied(null);
     const { rec, error } = parseAiRecommendation(rawAnswer);
@@ -2026,7 +2038,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
       nextLimitPrice = rec.limitPrice ?? rec.entry ?? (orderType === "limit" ? limitNum : null);
       if (nextLimitPrice == null || nextLimitPrice <= 0) {
         setAiParseError(
-          "Claude выбрал лимитный ордер, но не указал цену лимита/entry. " +
+          "ИИ выбрал лимитный ордер, но не указал цену лимита/entry. " +
           "Попросите указать конкретную цену входа или введите её вручную.",
         );
         return;
@@ -2063,7 +2075,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
       nextTpPct = ((formBasis - rec.tp) / formBasis) * 100;
     }
     if (!(nextSlPct > 0 && nextSlPct < 100 && nextTpPct > 0 && nextTpPct < 100)) {
-      setAiParseError("Получились некорректные % SL/TP — проверьте цены в ответе Claude.");
+      setAiParseError("Получились некорректные % SL/TP — проверьте цены в ответе ИИ.");
       return;
     }
     if (nextOrderType === "limit" && nextLimitPrice != null) {
@@ -2094,10 +2106,14 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   };
 
   const applyAiAnswer = () => {
-    applyAiRawAnswer(aiAnswer, "Claude");
+    applyAiRawAnswer(aiAnswer, "ИИ");
   };
 
   const runAiApiAnalysis = async () => {
+    if (!automaticAiAvailable) {
+      setAiApiError("Автоматический AI-разбор доступен только в PRO. Используйте ручной сценарий.");
+      return;
+    }
     setAiApiError(null);
     setAiApiMeta(null);
     setAiParseError(null);
@@ -2116,26 +2132,36 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
       }
       const imageDataUrl = await blobToDataUrl(blob);
       const provider = aiApi.provider;
-      const paid = provider === "openrouter_paid";
+      const defaultModel = provider === "openrouter_paid"
+        ? (aiStatus?.paidDefaultModel || AI_API_PROVIDER_INFO.openrouter_paid.defaultModel)
+        : "";
+      const model = aiApi.model.trim() || defaultModel;
+      // Ключи провайдеров задаются только в /settings — в браузере их нет.
       const r = await analyzeManualOrderAi({
         prompt,
         image_data_url: imageDataUrl,
         provider,
-        // Платный OpenRouter не принимает ключ из браузера и использует
-        // модель из /settings (если поле модели пустое).
-        ...(!paid && aiApi.apiKey.trim() ? { api_key: aiApi.apiKey.trim() } : {}),
-        ...(!paid && aiApi.model.trim() ? { model: aiApi.model.trim() } : {}),
+        ...(model ? { model } : {}),
       });
       const text = String(r.text ?? "").trim();
       if (!text) throw new Error("Провайдер вернул пустой ответ.");
       const providerLabel = AI_API_PROVIDER_INFO[provider]?.label ?? provider;
       setAiAnswer(text);
-      setAiApiMeta(`${providerLabel} · ${r.model || (paid ? "модель из /settings" : aiApi.model)}`);
+      setAiApiMeta(`${providerLabel} · ${r.model || model || "модель по умолчанию"}`);
+      const quota = r.quota;
+      if (quota) {
+        setAiStatus((prev) => prev
+          ? { ...prev, automaticAvailable: quota.automaticAvailable, quota }
+          : prev);
+      } else {
+        void refreshAiStatus();
+      }
       // Автоматически разбираем ответ и подставляем параметры в форму.
       // Ордер при этом НЕ отправляется — пользователь проверяет и отправляет сам.
       applyAiRawAnswer(text, providerLabel);
     } catch (e) {
       setAiApiError(friendlyError(e));
+      void refreshAiStatus();
     } finally {
       setAiApiBusy(false);
     }
@@ -2319,7 +2345,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
           }}
           disabled={aiBusy || loading || candles.length === 0}
           className="border-violet-700/70 bg-violet-950/30 text-violet-200 hover:bg-violet-900/40"
-          title="Подготовить чистый скриншот и промпт для бесплатного разбора в Claude"
+          title="Подготовить чистый скриншот и промпт для разбора в своём ИИ"
         >
           {aiBusy
             ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -2456,7 +2482,11 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
             <div className="rounded-xl border border-violet-700/60 bg-violet-950/20 p-3 sm:p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <Sparkles className="h-4 w-4 text-violet-300" />
-                <div className="text-sm font-semibold text-violet-100">AI-разбор: Claude вручную или бесплатный API</div>
+                <div className="text-sm font-semibold text-violet-100">
+                  {automaticAiAvailable
+                    ? "AI-разбор: вручную или автоматический ИИ"
+                    : "AI-разбор вручную"}
+                </div>
                 <button
                   type="button"
                   onClick={() => setAiPanelOpen(false)}
@@ -2467,10 +2497,11 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                 </button>
               </div>
               <p className="mt-1 text-[11px] text-[#8b949e]">
-                Ручной путь (как раньше): нажмите «AI-разбор», затем «Поделиться PNG + промпт» и отправьте их в приложение Claude.
+                Ручной сценарий: нажмите «AI-разбор», затем «Поделиться PNG + промпт» и отправьте их в свой ИИ.
                 Вставьте ответ сюда — направление, тип ордера (рынок/лимит), цену лимита, TTL и % SL/TP дашборд подставит в форму.
-                Дополнительно ниже можно включить автоматический бесплатный API-разбор: тот же скриншот и промпт уйдут
-                Gemini / OpenRouter / Groq, ответ сам подставится в форму. Ордер в обоих случаях вы проверяете и отправляете вручную.
+                {automaticAiAvailable
+                  ? " В PRO дополнительно доступен автоматический API-разбор: тот же скриншот и промпт уйдут OpenRouter PRO или бесплатным провайдерам (Gemini / OpenRouter-free / Groq, квота 10 использований за каждый $1 доната). Ордер вы проверяете и отправляете вручную."
+                  : " Автоматический API-разбор доступен только в PRO (донат USDT BEP20 и код активации из /pro). Ордер вы проверяете и отправляете вручную."}
               </p>
 
               {aiBusy && (
@@ -2485,119 +2516,123 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                 </div>
               )}
 
-              <div className="mt-3 rounded-lg border border-[#2b3440] bg-[#0d1117]/50 p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="text-xs font-semibold text-[#e6edf3]">Автоматический API-разбор (бесплатно, опционально)</div>
-                  <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200">
-                    без автоотправки ордера
-                  </span>
-                </div>
-                <p className="mt-1 text-[10px] leading-relaxed text-[#6e7681]">
-                  Ключ хранится только в localStorage этого браузера и не коммитится. Если поле ключа пустое, сервер возьмёт
-                  GEMINI_API_KEY / OPENROUTER_API_KEY / GROQ_API_KEY из .env (если он там задан). Кнопка ниже сама подготовит
-                  скриншот и промпт, если они ещё не готовы.
-                  {paidAiAvailable && (
-                    <> В PRO-режиме доступен отдельный провайдер OpenRouter PRO: его ключ и модель
-                    задаются на странице <a href="/settings" target="_blank" rel="noreferrer" className="text-violet-300 underline">/settings</a>.
-                    </>
-                  )}
-                </p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  <label className="block text-[11px] text-[#8b949e]">
-                    Провайдер
-                    <select
-                      value={aiApi.provider}
-                      onChange={(e) => {
-                        const provider = e.target.value as ManualAiProvider;
-                        setAiApi((prev) => {
-                          const prevDefault = AI_API_PROVIDER_INFO[prev.provider].defaultModel;
-                          const nextDefault = AI_API_PROVIDER_INFO[provider].defaultModel;
-                          const model = provider === "openrouter_paid"
-                            ? ""
-                            : (!prev.model.trim() || prev.model.trim() === prevDefault
+              {automaticAiAvailable && (
+                <div className="mt-3 rounded-lg border border-[#2b3440] bg-[#0d1117]/50 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="text-xs font-semibold text-[#e6edf3]">Автоматический API-разбор</div>
+                    <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200">
+                      без автоотправки ордера
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-[#6e7681]">
+                    Ключи провайдеров задаются только на странице{" "}
+                    <a href="/settings" target="_blank" rel="noreferrer" className="text-violet-300 underline">/settings</a>{" "}
+                    и в браузере не вводятся. OpenRouter PRO работает без квоты (лимит вашего ключа OpenRouter);
+                    бесплатные провайдеры — {aiStatus?.freeAiLimitPerDollar ?? 10} использований за каждый $1 доната.
+                    Кнопка ниже сама подготовит скриншот и промпт, если они ещё не готовы.
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <label className="block text-[11px] text-[#8b949e]">
+                      Провайдер
+                      <select
+                        value={aiApi.provider}
+                        onChange={(e) => {
+                          const provider = e.target.value as ManualAiProvider;
+                          setAiApi((prev) => {
+                            const prevDefault = AI_API_PROVIDER_INFO[prev.provider].defaultModel;
+                            const nextDefault = provider === "openrouter_paid"
+                              ? (aiStatus?.paidDefaultModel || AI_API_PROVIDER_INFO.openrouter_paid.defaultModel)
+                              : AI_API_PROVIDER_INFO[provider].defaultModel;
+                            const model = !prev.model.trim() || prev.model.trim() === prevDefault
                               ? nextDefault
-                              : prev.model);
-                          return {
-                            ...prev,
-                            provider,
-                            model,
-                            apiKey: provider === "openrouter_paid" ? "" : prev.apiKey,
-                          };
-                        });
-                        setAiApiError(null);
-                      }}
-                      className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
-                    >
-                      {([
-                        ...MANUAL_AI_FREE_PROVIDERS,
-                        ...(paidAiAvailable ? (["openrouter_paid"] as ManualAiProvider[]) : []),
-                      ] as ManualAiProvider[]).map((p) => (
-                        <option key={p} value={p}>{AI_API_PROVIDER_INFO[p].label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block text-[11px] text-[#8b949e]">
-                    Модель
-                    <input
-                      type="text"
-                      value={aiApi.provider === "openrouter_paid" ? "" : aiApi.model}
-                      onChange={(e) => setAiApi((prev) => ({ ...prev, model: e.target.value }))}
-                      disabled={aiApi.provider === "openrouter_paid"}
-                      placeholder={aiApi.provider === "openrouter_paid"
-                        ? "модель из /settings"
-                        : AI_API_PROVIDER_INFO[aiApi.provider].defaultModel}
-                      title={aiApi.provider === "openrouter_paid"
-                        ? "Модель платного AI задаётся на странице /settings"
-                        : undefined}
-                      className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none disabled:opacity-60"
-                    />
-                  </label>
-                  <label className="block text-[11px] text-[#8b949e]">
-                    API-ключ (необязательно)
-                    {aiApi.provider === "openrouter_paid" ? (
+                              : prev.model;
+                            return { ...prev, provider, model };
+                          });
+                          setAiApiError(null);
+                        }}
+                        className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
+                      >
+                        {(["openrouter_paid", ...(aiStatus?.freeProviders ?? MANUAL_AI_FREE_PROVIDERS)] as ManualAiProvider[])
+                          .filter((p, i, arr) => arr.indexOf(p) === i)
+                          .map((p) => (
+                            <option key={p} value={p}>{AI_API_PROVIDER_INFO[p].label}</option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="block text-[11px] text-[#8b949e]">
+                      Модель
                       <input
                         type="text"
-                        readOnly
-                        disabled
-                        value=""
-                        placeholder="ключ берётся из /settings"
-                        title="Платный ключ OpenRouter задаётся на странице /settings и не принимается из браузера"
-                        className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none disabled:opacity-60"
-                      />
-                    ) : (
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={aiApi.apiKey}
-                        onChange={(e) => setAiApi((prev) => ({ ...prev, apiKey: e.target.value }))}
-                        placeholder="пусто — ключ из .env на сервере"
+                        value={aiApi.model}
+                        onChange={(e) => setAiApi((prev) => ({ ...prev, model: e.target.value }))}
+                        list={aiApi.provider === "openrouter_paid" ? "manual-paid-ai-models" : undefined}
+                        placeholder={aiApi.provider === "openrouter_paid"
+                          ? (aiStatus?.paidDefaultModel || AI_API_PROVIDER_INFO.openrouter_paid.defaultModel)
+                          : AI_API_PROVIDER_INFO[aiApi.provider].defaultModel}
+                        title={aiApi.provider === "openrouter_paid"
+                          ? `Модель OpenRouter PRO; по умолчанию ${aiStatus?.paidDefaultModel || AI_API_PROVIDER_INFO.openrouter_paid.defaultModel}`
+                          : undefined}
                         className="mt-1 w-full rounded-md border border-[#2b3440] bg-[#161b22] px-2 py-1.5 font-mono text-xs text-[#e6edf3] focus:border-violet-500 focus:outline-none"
                       />
+                      {aiApi.provider === "openrouter_paid" && (
+                        <datalist id="manual-paid-ai-models">
+                          {(aiStatus?.paidModelPresets ?? DEFAULT_PAID_MODEL_PRESETS).map((m) => (
+                            <option key={m} value={m} />
+                          ))}
+                        </datalist>
+                      )}
+                    </label>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    {aiApi.provider === "openrouter_paid" ? (
+                      <span className="text-violet-300">Квота не расходуется — используется ваш ключ OpenRouter PRO.</span>
+                    ) : aiStatus?.quota ? (
+                      <span className={
+                        aiStatus.quota.unlimited
+                          ? "text-emerald-300"
+                          : aiStatus.quota.remaining > 0
+                            ? "text-violet-300"
+                            : "text-red-300"
+                      }>
+                        {aiStatus.quota.unlimited
+                          ? "Бесплатный ИИ без квоты (PRO-режим сайта)"
+                          : `Осталось ${aiStatus.quota.remaining} из ${aiStatus.quota.limit} использований бесплатного ИИ`}
+                      </span>
+                    ) : (
+                      <span className="text-[#6e7681]">Квота бесплатного ИИ загружается…</span>
                     )}
-                  </label>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() => void runAiApiAnalysis()}
-                    disabled={aiApiBusy || aiBusy || loading || candles.length === 0}
-                    className="bg-violet-600 text-white hover:bg-violet-500"
-                  >
-                    {aiApiBusy
-                      ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                      : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
-                    {aiApiBusy ? "Запрос к AI…" : "AI-анализ через API"}
-                  </Button>
-                  {aiApiMeta && (
-                    <span className="text-[11px] text-violet-300">Ответ: {aiApiMeta}</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => void runAiApiAnalysis()}
+                      disabled={
+                        aiApiBusy || aiBusy || loading || candles.length === 0
+                        || (aiApi.provider !== "openrouter_paid"
+                          && !!aiStatus && !aiStatus.quota.unlimited && aiStatus.quota.remaining <= 0)
+                      }
+                      className="bg-violet-600 text-white hover:bg-violet-500"
+                    >
+                      {aiApiBusy
+                        ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        : <Sparkles className="mr-1.5 h-3.5 w-3.5" />}
+                      {aiApiBusy
+                        ? "Запрос к AI…"
+                        : aiApi.provider === "openrouter_paid"
+                          ? "AI-анализ через OpenRouter PRO"
+                          : "AI-анализ через API"}
+                    </Button>
+                    {aiApiMeta && (
+                      <span className="text-[11px] text-violet-300">Ответ: {aiApiMeta}</span>
+                    )}
+                  </div>
+                  {aiApiError && (
+                    <div className="mt-2 rounded-md border border-red-800/70 bg-red-950/30 px-3 py-2 text-xs text-red-300">
+                      {aiApiError}
+                    </div>
                   )}
                 </div>
-                {aiApiError && (
-                  <div className="mt-2 rounded-md border border-red-800/70 bg-red-950/30 px-3 py-2 text-xs text-red-300">
-                    {aiApiError}
-                  </div>
-                )}
-              </div>
+              )}
 
               {aiBlob && (
                 <>
@@ -2665,7 +2700,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
 
                   <div className="mt-3 space-y-2 rounded-lg border border-[#2b3440] bg-[#0d1117]/50 p-3">
                     <label className="block text-xs font-semibold text-[#c9d1d9]" htmlFor="manual-ai-answer">
-                      3. Вставьте ответ Claude
+                      3. Вставьте ответ ИИ
                     </label>
                     <textarea
                       id="manual-ai-answer"
@@ -2855,7 +2890,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                       )}
                       {limitTtlSec != null && (
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-amber-300">
-                          <span>Отмена по рекомендации Claude: через {formatDurationSec(limitTtlSec)}</span>
+                          <span>Отмена по рекомендации ИИ: через {formatDurationSec(limitTtlSec)}</span>
                           <button
                             type="button"
                             onClick={() => setLimitTtlSec(null)}
@@ -3043,7 +3078,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
             <div className="mt-4 flex flex-col gap-2 border-t border-[#2b3440] pt-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-[11px] text-[#6e7681]">
                 {orderType === "limit"
-                  ? `Лимит встанет на бирже по указанной цене и будет ждать исполнения или отмены${limitTtlSec != null ? ` (отмена через ${formatDurationSec(limitTtlSec)} по рекомендации Claude)` : ""}. Вход одноразовый: после исполнения TP1 закрывает 100% позиции, далее работает обычная логика бота; после закрытия вход не переоткрывается.`
+                  ? `Лимит встанет на бирже по указанной цене и будет ждать исполнения или отмены${limitTtlSec != null ? ` (отмена через ${formatDurationSec(limitTtlSec)} по рекомендации ИИ)` : ""}. Вход одноразовый: после исполнения TP1 закрывает 100% позиции, далее работает обычная логика бота; после закрытия вход не переоткрывается.`
                   : "Вход одноразовый: TP1 закрывает 100% позиции. После SL дальше работает обычная reverse-цепочка, expiry и min-profit логика бота. После закрытия вход не переоткрывается автоматически."}
               </p>
               <Button
