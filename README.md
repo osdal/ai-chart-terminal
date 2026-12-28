@@ -144,13 +144,17 @@ chmod +x install.sh
 ```
 trading-ai-bot/
 ├── install.sh                 # установщик free-версии (с риск-предупреждением)
+├── start.sh                   # запуск стека и хост-агента обновлений (Linux/macOS)
+├── start.bat                  # запуск стека и хост-агента обновлений (Windows)
+├── update_agent.py            # хост-агент обновлений (скачивание/проверка/распаковка/перезапуск)
 ├── LICENSE                    # лицензия source-available + warranty/liability
 ├── DISCLAIMER.md              # отказ от ответственности
 ├── RISK.md                    # предупреждение о рисках
 ├── README.md                  # этот файл
-├── docker-compose.yml         # live-стек: api-live + dashboard-live
+├── docker-compose.yml         # live-стек: api-live + dashboard-live (+ профиль testnet)
 ├── Dockerfile                 # образ API + Python-зависимости бота + дашборд
 ├── .env.live.example          # шаблон .env.live (создаётся установщиком)
+├── .env.testnet.example       # шаблон .env.testnet (testnet-стек)
 ├── bot/                       # код бота, sample-конфиг bot/configs/live/config_btc.yaml
 ├── artifacts/api-server/      # API-сервер (Node/TypeScript)
 ├── artifacts/dashboard/       # дашборд (React/Vite)
@@ -165,8 +169,41 @@ trading-ai-bot/
 git pull
 docker compose up -d --build api-live dashboard-live
 
+# запустить/обновить хост-агента обновлений (если ещё не запущен)
+nohup python3 update_agent.py >/dev/null 2>&1 &
+
 docker compose down        # остановить (данные остаются в ./data и ./logs)
 ```
+
+Либо обновляйтесь кнопкой **«Скачать и установить»** на странице `/settings` — она доступна всем локальным установкам, включая FREE.
+
+## Релизы и публикация (для разработчиков)
+
+- Единый архив локальной версии собирается скриптом `pro-billing/build_archives.py`:
+  `python3 pro-billing/build_archives.py`. Скрипт пишет
+  `pro-billing/downloads/ai-chart-terminal.zip` и `downloads/manifest.json`.
+- Версия сборки — UTC-метка `YYYY.MM.DD.HHMMSS` (переопределяется
+  `ARCHIVE_VERSION`), она записывается в `VERSION` в корне архива и в
+  `manifest.json` (`version`, `built_at`, `license_key_id`, `archive`).
+- В клиентском архиве `SITE_ADMIN_MODE=false` и встроен публичный ключ Ed25519;
+  секреты, `.env*` (кроме шаблонов), `data/`, `logs/`, `.git`, `node_modules`
+  в архив не попадают.
+- Публичные endpoint'ы `pro-billing` (через Caddy:
+  `https://ai-chart.duckdns.org/pro-api/*` и `/download/*`):
+  - `GET /updates/latest` — версия, `sha256`, `bytes`, `files`, `download_path`
+    (`/download/ai-chart-terminal.zip`);
+  - `GET /download/ai-chart-terminal.zip` — сам архив (алиасы
+    `/download/free.zip` и `/pro-api/download/paid.zip` сохранены).
+- После сборки архива и изменений в `pro-billing` на сервере перезапускаются
+  `tradingbot-pro-billing.service` и контейнер `trading-ai-bot-api-live`
+  (`sudo docker restart trading-ai-bot-api-live`). Перезапуск API останавливает
+  запущенных ботов — их нужно вернуть после рестарта (кроме случая, когда они
+  и так остановлены).
+- В репозитории настроен отдельный deploy key для GitHub
+  (`~/.ssh/ai_chart_terminal_deploy`, fingerprint
+  `SHA256:pKtkVuoaJa4IwYgAWG0jWseDaAC6rF6pv24RlMA6uns`); приватный ключ в
+  репозиторий не добавляется. Push в `origin`
+  (`git@github-ai-chart:osdal/ai-chart-terminal.git`) выполняется в `main`.
 
 ## Безопасность
 
