@@ -1274,3 +1274,126 @@ export function setSiteEdition(
     body: JSON.stringify({ edition }),
   });
 }
+
+// ── Рекламные баннеры (центральный сервис pro-billing) ──────────────────────
+
+export interface BannerImageView {
+  file: string;
+  mime: string;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+export interface BannerDailyStat {
+  day: string;
+  impressions: number;
+  clicks: number;
+}
+
+export interface BannerView {
+  id: number;
+  link_url: string;
+  pc: BannerImageView;
+  mobile: BannerImageView;
+  created_at: string;
+  updated_at: string;
+  stats: {
+    impressions: number;
+    clicks: number;
+    daily: BannerDailyStat[];
+  };
+}
+
+export interface BannerManageResponse {
+  banners: BannerView[];
+  limit: number;
+}
+
+export interface BannerImageInput {
+  data: string;
+  mime: string;
+}
+
+export interface BannerCreatePayload {
+  link: string;
+  pc: BannerImageInput;
+  mobile: BannerImageInput;
+}
+
+export async function fetchBannerActive(): Promise<{ banners: BannerView[] }> {
+  return apiFetch(`${API}/banners/active`);
+}
+
+export async function recordBannerImpression(bannerId: number): Promise<{ ok: boolean }> {
+  return apiFetch(`${API}/banners/impression`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ banner_id: bannerId }),
+  });
+}
+
+export function bannerFileUrl(banner: BannerView, kind: "pc" | "mobile"): string {
+  return `/api/banners/file/${banner.id}/${banner[kind].file}`;
+}
+
+// Запросы к /api/banners/manage защищены той же настройкой /settings
+// (cookie-сессия), поэтому нужен отдельный fetch без префикса /settings.
+async function bannerManageRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 45000);
+  try {
+    const r = await fetch(`${API}${path}`, {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers || {}),
+      },
+      signal: ctrl.signal,
+    });
+    let data: any = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (!r.ok) {
+      const err = new Error(String(data?.error || data?.message || `API ${r.status}`));
+      (err as Error & { status?: number }).status = r.status;
+      throw err;
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as { name?: string })?.name === "AbortError") {
+      throw new Error("API баннеров не ответил за время (таймаут)");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchBannerManage(): Promise<BannerManageResponse> {
+  return bannerManageRequest<BannerManageResponse>("/banners/manage");
+}
+
+export async function createBanner(payload: BannerCreatePayload): Promise<BannerView> {
+  return bannerManageRequest<BannerView>("/banners/manage", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateBannerLink(id: number, link: string): Promise<BannerView> {
+  return bannerManageRequest<BannerView>(`/banners/manage/${id}`, {
+    method: "PUT",
+    body: JSON.stringify({ link }),
+  });
+}
+
+export async function deleteBanner(id: number): Promise<{ ok: boolean; deleted: number }> {
+  return bannerManageRequest<{ ok: boolean; deleted: number }>(`/banners/manage/${id}`, {
+    method: "DELETE",
+  });
+}

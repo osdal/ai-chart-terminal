@@ -14,6 +14,7 @@ import marketRouter      from "./market";
 import keysRouter        from "./keys";
 import licenseRouter     from "./license";
 import settingsRouter    from "./settings";
+import bannersRouter     from "./banners";
 
 const router = Router();
 
@@ -33,5 +34,6 @@ router.use("/market",       marketRouter);
 router.use("/keys",         keysRouter);
 router.use("/license",      licenseRouter);
 router.use("/settings",     settingsRouter);
+router.use("/banners",     bannersRouter);
 
 export default router;

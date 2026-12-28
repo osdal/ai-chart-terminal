@@ -158,6 +158,16 @@ function loadOrInitInstallation(): StoredLicense {
   return state;
 }
 
+/** Сохранённый токен лицензии (если есть). Используется прокси баннеров. */
+export function getLicenseToken(): string | null {
+  try {
+    const state = readStored();
+    return state.token || null;
+  } catch {
+    return null;
+  }
+}
+
 function decodeBase64Url(value: string): Buffer {
   return Buffer.from(String(value || ""), "base64url");
 }

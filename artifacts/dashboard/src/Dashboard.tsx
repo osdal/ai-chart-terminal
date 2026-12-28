@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import ManualTradeDialog from "./ManualTradeDialog";
 import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
+import BannerAdBlock from "./BannerAdBlock";
 import LicensePanel from "./LicensePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
@@ -17,7 +18,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
 import {
-  Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap,
+  Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap, Megaphone,
   Play, Square, RefreshCw, Settings, Download, Trash2, Wallet, Coins, Layers,
   CheckCircle2, Search,
 } from "lucide-react";
@@ -2108,6 +2109,8 @@ export default function Dashboard() {
         </div>
       )}
       <div className="p-3 sm:p-4 md:p-6">
+      {/* Рекламный баннер на всю ширину — в самом верху главной страницы */}
+      <BannerAdBlock />
       {/* Header */}
       <header className="mb-4 flex flex-col gap-3">
         <div>
@@ -2291,6 +2294,11 @@ export default function Dashboard() {
           <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
             <a href="/settings" title="Настройки ключей и режима Free/PRO (по паролю)">
               <Settings className="w-4 h-4 mr-2" />Настройки
+            </a>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
+            <a href="/banner" title="Управление рекламными баннерами (по паролю)">
+              <Megaphone className="w-4 h-4 mr-2" />Баннеры
             </a>
           </Button>
         </div>
