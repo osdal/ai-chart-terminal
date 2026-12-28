@@ -225,6 +225,14 @@ fi
 echo "Сборка и запуск стека (docker compose up -d --build api-live dashboard-live)..."
 docker compose up -d --build api-live dashboard-live
 
+# Хост-агент обновлений: скачивает/проверяет/распаковывает обновления и
+# пересобирает compose. Пишет свой лог logs/update_agent.log; повторный запуск
+# не создаёт второй экземпляр (проверка по heartbeat).
+if [ -f update_agent.py ]; then
+  echo "Запуск агента обновлений (logs/update_agent.log)..."
+  nohup python3 update_agent.py >/dev/null 2>&1 &
+fi
+
 echo ""
 echo "=== Готово ==="
 echo "  API:       http://localhost:5101"

@@ -32,6 +32,7 @@ import {
   type SettingsSnapshot,
 } from "./hooks/useApi";
 import LicensePanel from "./LicensePanel";
+import UpdatesPanel from "./UpdatesPanel";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -1391,6 +1392,8 @@ export default function SettingsPage() {
                     )}
                   </CardContent>
                 </Card>
+
+                <UpdatesPanel hostedSite={hostedSite} />
 
                 <BotSettingsPanel
                   snapshot={snapshot}

@@ -40,6 +40,7 @@ import { GATE_DIR, GATE_PREFIX } from "./lib/binanceBan";
 import { startBanMonitor } from "./lib/banMonitor";
 import { startManualOrderSweep } from "./lib/manualOrders";
 import { startLicenseMonitor } from "./lib/license";
+import { startUpdateMonitor } from "./lib/updates";
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -196,6 +197,7 @@ if (Number.isNaN(port) || port <= 0) {
 // восстановление открытых позиций, чтобы рестарт не поднял весь флот разом.
 let stopBanMonitor: (() => void) | null = null;
 let stopLicenseMonitor: (() => void) | null = null;
+let stopUpdateMonitor: (() => void) | null = null;
 resetStaleRunningBots()
   .then(() => reloadConfigsFromYaml())
   .then(() => {
@@ -209,6 +211,8 @@ resetStaleRunningBots()
       startManualOrderSweep();
       // PRO: периодическая онлайн-проверка лицензии (Free — no-op).
       stopLicenseMonitor = startLicenseMonitor();
+      // Локальная установка: периодическая проверка обновлений (на сайте — no-op).
+      stopUpdateMonitor = startUpdateMonitor();
       // Мониторинг бана Binance: одно Telegram-уведомление на каждый новый ban_until_ms.
       // Без TELEGRAM_BOT_TOKEN событие пишется в data/binance_ban_events_<env>.log.
       stopBanMonitor = startBanMonitor();
@@ -233,6 +237,7 @@ function shutdown(signal: string): void {
   logger.info({ signal }, "Shutting down");
   if (stopBanMonitor) stopBanMonitor();
   if (stopLicenseMonitor) stopLicenseMonitor();
+  if (stopUpdateMonitor) stopUpdateMonitor();
   process.exit(0);
 }
 process.on("SIGINT", () => shutdown("SIGINT"));

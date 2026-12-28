@@ -1275,6 +1275,92 @@ export function setSiteEdition(
   });
 }
 
+// ── Обновления локальной установки ──────────────────────────────────────────
+
+export interface UpdateAgentInfo {
+  alive: boolean;
+  heartbeatAt: string | null;
+  pid: number | null;
+  startedAt: string | null;
+  version: string | null;
+}
+
+export interface UpdateInstallStatus {
+  state: string;
+  request_id: string | null;
+  progress: number;
+  message: string;
+  step?: string;
+  error: string | null;
+  started_at?: string | null;
+  updated_at?: string | null;
+  from_version?: string | null;
+  to_version?: string | null;
+  current_version?: string | null;
+  restart_bots?: string[];
+  restarted_bots?: string[];
+  failed_bots?: Array<{ symbol: string; error?: string }>;
+  testnet_restart_bots?: string[];
+  testnet_restarted_bots?: string[];
+  testnet_failed_bots?: Array<{ symbol: string; error?: string }>;
+  warnings?: string[];
+  [key: string]: unknown;
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  hostedSite: boolean;
+  currentVersion: string;
+  latestVersion: string | null;
+  latestBuiltAt: string | null;
+  latestSha256: string | null;
+  latestBytes: number | null;
+  updateAvailable: boolean;
+  checking: boolean;
+  lastCheckAt: string | null;
+  lastAttemptAt: string | null;
+  lastCheckError: string | null;
+  agent: UpdateAgentInfo;
+  install: UpdateInstallStatus;
+  installInProgress: boolean;
+}
+
+export interface UpdateProgressResponse {
+  ok: boolean;
+  agent: UpdateAgentInfo;
+  status: UpdateInstallStatus;
+  in_progress: boolean;
+  currentVersion: string;
+}
+
+export function fetchUpdateStatus(): Promise<UpdateStatus> {
+  return settingsRequest<UpdateStatus>("/updates/status");
+}
+
+export function checkUpdates(): Promise<UpdateStatus & { ok: boolean }> {
+  return settingsRequest<UpdateStatus & { ok: boolean }>("/updates/check", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function installUpdate(): Promise<{
+  ok: boolean;
+  request_id: string;
+  target_version: string;
+  restart_bots: string[];
+  agent_restart_hint?: string;
+}> {
+  return settingsRequest("/updates/install", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function fetchUpdateProgress(): Promise<UpdateProgressResponse> {
+  return settingsRequest<UpdateProgressResponse>("/updates/progress");
+}
+
 // ── Рекламные баннеры (центральный сервис pro-billing) ──────────────────────
 
 export interface BannerImageView {

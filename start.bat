@@ -17,6 +17,7 @@ goto fail
 :ready
 docker compose up -d api-live dashboard-live
 if errorlevel 1 goto fail
+if exist "%~dp0update_agent.py" start "" /B python "%~dp0update_agent.py"
 echo Жду загрузки дашборда...
 set TRIES=0
 :page

@@ -5,6 +5,7 @@ import path from "path";
 import { PROJECT_ROOT } from "../botPaths";
 import { LICENSE_PUBLIC_KEY_PEM, SITE_ADMIN_MODE } from "../edition";
 import { getSiteMode } from "./siteMode";
+import { currentAppVersion } from "./version";
 
 /**
  * Локальная лицензия PRO-версии.
@@ -94,7 +95,7 @@ function licenseFilePath(): string {
 }
 
 function appVersion(): string {
-  return process.env.APP_VERSION || "1.0.0";
+  return currentAppVersion();
 }
 
 function checkIntervalSec(): number {
