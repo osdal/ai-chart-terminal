@@ -4,10 +4,10 @@ import { getLicenseToken } from "../lib/license";
 import { SITE_ADMIN_MODE } from "../edition";
 
 // Центральный сервис баннеров: pro-billing.
-//  - владельческий сайт (SITE_ADMIN_MODE) показывает все активные баннеры
-//    пользователей с оплатой через публичные /banners/public/*;
-//  - локальная установка показывает только свои баннеры через /banners/*
-//    с токеном лицензии из локального хранилища.
+//  - показ баннеров (сайт и все локальные установки) — общий: все активные
+//    баннеры пользователей с оплатой через публичные /banners/public/*;
+//  - управление и статистика — только свои баннеры через /banners/* с токеном
+//    лицензии из локального хранилища (на сайте управление отключено).
 const BILLING_API_URL = (
   process.env.PRO_BILLING_API_URL ||
   "https://ai-chart.duckdns.org/pro-api"
@@ -54,17 +54,7 @@ const router = Router();
 
 router.get("/active", async (_req, res) => {
   try {
-    if (!SITE_ADMIN_MODE && !getLicenseToken()) {
-      res.json({ banners: [] });
-      return;
-    }
-    const path = SITE_ADMIN_MODE ? "/banners/public" : "/banners/active";
-    const r = await proxyToBilling(path);
-    if (!SITE_ADMIN_MODE && (r.status === 401 || r.status === 403)) {
-      // нет активной лицензии/оплаты — баннеры скрываем
-      res.json({ banners: [] });
-      return;
-    }
+    const r = await proxyToBilling("/banners/public", {}, null);
     await sendJson(res, r);
   } catch {
     res.status(502).json({ ok: false, error: "central_service_unavailable" });
@@ -73,16 +63,15 @@ router.get("/active", async (_req, res) => {
 
 router.post("/impression", async (req, res) => {
   try {
-    if (!SITE_ADMIN_MODE && !getLicenseToken()) {
-      res.json({ ok: true });
-      return;
-    }
-    const path = SITE_ADMIN_MODE ? "/banners/public/impression" : "/banners/impression";
-    const r = await proxyToBilling(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req.body || {}),
-    });
+    const r = await proxyToBilling(
+      "/banners/public/impression",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(req.body || {}),
+      },
+      null,
+    );
     await sendJson(res, r);
   } catch {
     res.status(502).json({ ok: false, error: "central_service_unavailable" });
@@ -91,14 +80,11 @@ router.post("/impression", async (req, res) => {
 
 router.get("/click/:id", async (req, res) => {
   try {
-    if (!SITE_ADMIN_MODE && !getLicenseToken()) {
-      res.status(404).json({ error: "not_found" });
-      return;
-    }
-    const path = SITE_ADMIN_MODE
-      ? `/banners/public/click/${req.params.id}`
-      : `/banners/click/${req.params.id}`;
-    const r = await proxyToBilling(path, { redirect: "manual" });
+    const r = await proxyToBilling(
+      `/banners/public/click/${req.params.id}`,
+      { redirect: "manual" },
+      null,
+    );
     await copyResponse(res, r);
   } catch {
     res.status(502).json({ ok: false, error: "central_service_unavailable" });
@@ -107,14 +93,11 @@ router.get("/click/:id", async (req, res) => {
 
 router.get("/file/:id/:filename", async (req, res) => {
   try {
-    if (!SITE_ADMIN_MODE && !getLicenseToken()) {
-      res.status(404).json({ error: "not_found" });
-      return;
-    }
-    const path = SITE_ADMIN_MODE
-      ? `/banners/public/file/${req.params.id}/${req.params.filename}`
-      : `/banners/file/${req.params.id}/${req.params.filename}`;
-    const r = await proxyToBilling(path);
+    const r = await proxyToBilling(
+      `/banners/public/file/${req.params.id}/${req.params.filename}`,
+      {},
+      null,
+    );
     await copyResponse(res, r);
   } catch {
     res.status(502).json({ ok: false, error: "central_service_unavailable" });
