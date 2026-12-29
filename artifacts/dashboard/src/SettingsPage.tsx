@@ -458,6 +458,9 @@ function BotSettingsPanel({
   const [message, setMessage] = useState<string | null>(null);
   const [needRestart, setNeedRestart] = useState(false);
   const [restartMessage, setRestartMessage] = useState<string | null>(null);
+  const [fieldBusy, setFieldBusy] = useState<Set<string>>(new Set());
+  const [fieldError, setFieldError] = useState<Record<string, string>>({});
+  const [fieldMessage, setFieldMessage] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setDirty({});
@@ -466,6 +469,21 @@ function BotSettingsPanel({
 
   const dirtyKeys = Object.keys(dirty);
   const byKey = new Map(botSettings.settings.map((s) => [s.key, s]));
+
+  const normalizeValue = (def: BotSettingView, raw: string): number | boolean | string | null => {
+    if (def.kind === "boolean") {
+      return raw === "true";
+    }
+    if (def.kind === "enum") {
+      if (!def.options?.includes(raw)) return null;
+      return raw;
+    }
+    const normalized = raw.replace(",", ".").trim();
+    const n = Number(normalized);
+    if (!normalized || !Number.isFinite(n)) return null;
+    if (def.kind === "integer" && !Number.isInteger(n)) return null;
+    return n;
+  };
 
   const save = async () => {
     if (dirtyKeys.length === 0) {
@@ -477,28 +495,12 @@ function BotSettingsPanel({
     for (const key of dirtyKeys) {
       const def = byKey.get(key);
       if (!def) continue;
-      const raw = dirty[key];
-      if (def.kind === "boolean") {
-        payload[key] = raw === "true";
-      } else if (def.kind === "enum") {
-        if (!def.options?.includes(raw)) {
-          setError(`Некорректное значение для «${def.label}».`);
-          return;
-        }
-        payload[key] = raw;
-      } else {
-        const normalized = raw.replace(",", ".").trim();
-        const n = Number(normalized);
-        if (!normalized || !Number.isFinite(n)) {
-          setError(`«${def.label}»: введите число.`);
-          return;
-        }
-        if (def.kind === "integer" && !Number.isInteger(n)) {
-          setError(`«${def.label}»: нужно целое число.`);
-          return;
-        }
-        payload[key] = n;
+      const val = normalizeValue(def, dirty[key]);
+      if (val === null) {
+        setError(`«${def.label}»: введите корректное значение.`);
+        return;
       }
+      payload[key] = val as string | number | boolean;
     }
     if (
       !window.confirm(
@@ -524,6 +526,33 @@ function BotSettingsPanel({
       setError(errorMessage(e));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const saveField = async (key: string, label: string) => {
+    const def = byKey.get(key);
+    if (!def) return;
+    const raw = dirty[key];
+    if (raw === undefined) return;
+    const val = normalizeValue(def, raw);
+    if (val === null) {
+      setFieldError((prev) => ({ ...prev, [key]: `«${label}»: введите корректное значение.` }));
+      return;
+    }
+    setFieldBusy((prev) => new Set([...prev, key]));
+    setFieldError((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    setFieldMessage((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    try {
+      const res = await saveBotSettings({ [key]: val as string | number | boolean }, true);
+      onUpdated(res);
+      setDirty((prev) => { const next = { ...prev }; delete next[key]; return next; });
+      setFieldMessage((prev) => ({ ...prev, [key]: `«${label}» сохранено.` }));
+      if (def.restartRequired) setNeedRestart(true);
+    } catch (e) {
+      if (isAuthError(e)) onAuthError(e);
+      setFieldError((prev) => ({ ...prev, [key]: errorMessage(e) }));
+    } finally {
+      setFieldBusy((prev) => { const next = new Set(prev); next.delete(key); return next; });
     }
   };
 
@@ -737,54 +766,82 @@ function BotSettingsPanel({
                             : " · runtime-настройка API/ботов"}
                       </p>
                     </div>
-                    <div>
-                      {setting.kind === "boolean" ? (
-                        <select
-                          value={current}
-                          onChange={(e) =>
-                            setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
+                    <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                      <div className="flex-1 min-w-0">
+                        {setting.kind === "boolean" ? (
+                          <select
+                            value={current}
+                            onChange={(e) =>
+                              setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
+                            }
+                            disabled={busy !== null}
+                            className={`${inputCls} font-mono text-xs`}
+                          >
+                            <option value="true">Включено (true)</option>
+                            <option value="false">Выключено (false)</option>
+                          </select>
+                        ) : setting.kind === "enum" ? (
+                          <select
+                            value={current}
+                            onChange={(e) =>
+                              setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
+                            }
+                            disabled={busy !== null}
+                            className={`${inputCls} font-mono text-xs`}
+                          >
+                            {(setting.options ?? []).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            inputMode={setting.kind === "integer" ? "numeric" : "decimal"}
+                            value={current}
+                            onChange={(e) =>
+                              setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
+                            }
+                            disabled={busy !== null}
+                            className={`${inputCls} font-mono text-xs`}
+                          />
+                        )}
+                        {setting.unit && setting.kind !== "boolean" && setting.kind !== "enum" && (
+                          <div className="mt-1 text-right text-[10px] text-[#6e7681]">
+                            {setting.unit}
+                            {setting.min !== undefined || setting.max !== undefined
+                              ? ` · ${setting.min ?? "…"}–${setting.max ?? "…"}`
+                              : ""}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-end gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void saveField(setting.key, setting.label)}
+                          disabled={
+                            busy !== null ||
+                            fieldBusy.has(setting.key) ||
+                            dirty[setting.key] === undefined
                           }
-                          disabled={busy !== null}
-                          className={`${inputCls} font-mono text-xs`}
+                          className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
                         >
-                          <option value="true">Включено (true)</option>
-                          <option value="false">Выключено (false)</option>
-                        </select>
-                      ) : setting.kind === "enum" ? (
-                        <select
-                          value={current}
-                          onChange={(e) =>
-                            setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
-                          }
-                          disabled={busy !== null}
-                          className={`${inputCls} font-mono text-xs`}
-                        >
-                          {(setting.options ?? []).map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          inputMode={setting.kind === "integer" ? "numeric" : "decimal"}
-                          value={current}
-                          onChange={(e) =>
-                            setDirty((prev) => ({ ...prev, [setting.key]: e.target.value }))
-                          }
-                          disabled={busy !== null}
-                          className={`${inputCls} font-mono text-xs`}
-                        />
-                      )}
-                      {setting.unit && setting.kind !== "boolean" && setting.kind !== "enum" && (
-                        <div className="mt-1 text-right text-[10px] text-[#6e7681]">
-                          {setting.unit}
-                          {setting.min !== undefined || setting.max !== undefined
-                            ? ` · ${setting.min ?? "…"}–${setting.max ?? "…"}`
-                            : ""}
-                        </div>
-                      )}
+                          {fieldBusy.has(setting.key) ? (
+                            <RefreshCw className="mr-1 h-3 w-3 animate-spin" />
+                          ) : (
+                            <Save className="mr-1 h-3 w-3" />
+                          )}
+                          Сохранить
+                        </Button>
+                        {fieldError[setting.key] && (
+                          <span className="text-[10px] text-red-400">{fieldError[setting.key]}</span>
+                        )}
+                        {fieldMessage[setting.key] && (
+                          <span className="text-[10px] text-emerald-400">{fieldMessage[setting.key]}</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
