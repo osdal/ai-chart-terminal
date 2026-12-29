@@ -68,6 +68,18 @@ const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models
 const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
+// Актуальная vision-модель Groq (Llama 4 Scout/Maverick отключены Groq
+// 17.07.2026 и 09.03.2026 соответственно).
+const GROQ_DEFAULT_MODEL = "qwen/qwen3.8-27b";
+const GROQ_DEPRECATED_MODELS = new Set([
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "meta-llama/llama-4-maverick-17b-128e-instruct",
+]);
+
+export function isDeprecatedGroqModel(model: string): boolean {
+  return GROQ_DEPRECATED_MODELS.has(String(model ?? "").trim().toLowerCase());
+}
+
 export function manualAiDefaultModel(provider: ManualAiProvider): string {
   if (provider === "gemini") {
     return (process.env.MANUAL_AI_GEMINI_MODEL || "gemini-flash-lite-latest").trim();
@@ -78,7 +90,8 @@ export function manualAiDefaultModel(provider: ManualAiProvider): string {
   if (provider === "openrouter_paid") {
     return PAID_AI_DEFAULT_MODEL;
   }
-  return (process.env.MANUAL_AI_GROQ_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
+  const configured = (process.env.MANUAL_AI_GROQ_MODEL || "").trim();
+  return configured && !isDeprecatedGroqModel(configured) ? configured : GROQ_DEFAULT_MODEL;
 }
 
 function manualAiEnvKey(provider: ManualAiProvider): string {
@@ -455,7 +468,12 @@ export async function analyzeManualOrderImage(
       `Не задан API-ключ для ${provider}. Добавьте ${envName} на странице /settings.`,
     );
   }
-  const model = String(input.model ?? "").trim() || manualAiDefaultModel(provider);
+  const requestedModel = String(input.model ?? "").trim();
+  // Старые клиенты/сохранённые настройки могут присылать отключённую модель
+  // Groq (llama-4-scout) — заменяем на актуальную vision-модель.
+  const model = provider === "groq" && isDeprecatedGroqModel(requestedModel)
+    ? manualAiDefaultModel(provider)
+    : (requestedModel || manualAiDefaultModel(provider));
   if (!model || model.length > 200) {
     throw new ManualAiError(400, "Некорректное имя модели.");
   }

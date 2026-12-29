@@ -67,7 +67,16 @@ const AI_API_PROVIDER_INFO: Record<ManualAiProvider, { label: string; defaultMod
   openrouter_paid: { label: "OpenRouter PRO (платный, по подписке)", defaultModel: "google/gemini-2.5-flash" },
   gemini: { label: "Gemini (Google AI Studio)", defaultModel: "gemini-flash-lite-latest" },
   openrouter: { label: "OpenRouter (free vision)", defaultModel: "google/gemma-3-27b-it:free" },
-  groq: { label: "Groq (vision)", defaultModel: "meta-llama/llama-4-scout-17b-16e-instruct" },
+  groq: { label: "Groq (vision)", defaultModel: "qwen/qwen3.8-27b" },
+};
+
+// Модели, отключённые провайдером: при загрузке сохранённых настроек
+// заменяем их на актуальную модель по умолчанию.
+const DEPRECATED_AI_MODELS: Partial<Record<ManualAiProvider, string[]>> = {
+  groq: [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+  ],
 };
 
 const DEFAULT_PAID_MODEL_PRESETS = [
@@ -103,9 +112,12 @@ function loadManualAiApiSettings(): ManualAiApiSettings {
       ? parsed.provider
       : fallback.provider;
     const storedModel = typeof parsed.model === "string" ? parsed.model.trim() : "";
+    const deprecated = DEPRECATED_AI_MODELS[provider]?.includes(storedModel.toLowerCase()) ?? false;
     return {
       provider,
-      model: storedModel || AI_API_PROVIDER_INFO[provider].defaultModel,
+      model: !storedModel || deprecated
+        ? AI_API_PROVIDER_INFO[provider].defaultModel
+        : storedModel,
     };
   } catch {
     return fallback;

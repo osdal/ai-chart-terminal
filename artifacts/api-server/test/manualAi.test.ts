@@ -58,6 +58,39 @@ test("провайдер по умолчанию и неизвестный пр�
   );
 });
 
+test("Groq: модель по умолчанию — актуальная vision-модель, отключённая llama-4-scout заменяется", async () => {
+  const { manualAi, siteMode } = await loadAll();
+  siteMode.setSiteMode("pro");
+  const oldGroqModel = process.env.MANUAL_AI_GROQ_MODEL;
+  setEnv("MANUAL_AI_GROQ_MODEL", undefined);
+  setEnv("GROQ_API_KEY", "server-groq-key");
+  let calledBody: Record<string, unknown> | null = null;
+  const fetchMock = (async (_url: string, init?: RequestInit) => {
+    calledBody = JSON.parse(String(init?.body));
+    return jsonResponse({
+      choices: [{ message: { content: "{\"direction\":\"WAIT\"}" }, finish_reason: "stop" }],
+    });
+  }) as typeof fetch;
+  try {
+    assert.equal(manualAi.manualAiDefaultModel("groq"), "qwen/qwen3.8-27b");
+    const res = await manualAi.analyzeManualOrderImage(
+      {
+        prompt: "prompt",
+        imageDataUrl: DATA_URL,
+        provider: "groq",
+        model: "meta-llama/llama-4-scout-17b-16e-instruct",
+      },
+      fetchMock,
+    );
+    assert.equal(calledBody?.model, "qwen/qwen3.8-27b");
+    assert.equal(res.model, "qwen/qwen3.8-27b");
+  } finally {
+    setEnv("MANUAL_AI_GROQ_MODEL", oldGroqModel);
+    setEnv("GROQ_API_KEY", undefined);
+    siteMode.setSiteMode("free");
+  }
+});
+
 test("FREE: автоматический AI-разбор запрещён (403), остаётся ручной сценарий", async () => {
   const { manualAi, siteMode } = await loadAll();
   siteMode.setSiteMode("free");
