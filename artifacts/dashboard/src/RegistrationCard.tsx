@@ -20,7 +20,14 @@ function errorMessage(e: unknown): string {
  */
 export default function RegistrationCard({ installationId }: { installationId: string | null }) {
   if (!installationId) return null;
+  return <RegistrationCardInner installationId={installationId} />;
+}
 
+/**
+ * Внутренний компонент с хуками: вынесен отдельно, чтобы не нарушать
+ * Rules of Hooks при раннем return null выше.
+ */
+function RegistrationCardInner({ installationId }: { installationId: string }) {
   const [status, setStatus] = useState<RegistrationStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
