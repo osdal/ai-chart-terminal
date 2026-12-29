@@ -29,6 +29,7 @@ import {
   fetchTrades,
   type ManualAiProvider,
   type ManualAiStatus,
+  type LimitOrderDialogPrefill,
   type ManualInvalidationCondition,
   type ManualOrder,
   type ManualOrderSide,
@@ -1386,15 +1387,38 @@ interface Props {
   onClose: () => void;
   onOpened?: () => void;
   initialOrder?: ManualOrder | null;
+  /** Предзаполнение из открытого LIMIT-ордера с биржи (вкладка Trades). */
+  initialLimitOrder?: LimitOrderDialogPrefill | null;
 }
 
-export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable = false, onClose, onOpened, initialOrder }: Props) {
+export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable = false, onClose, onOpened, initialOrder, initialLimitOrder }: Props) {
   const restoredUiRef = useRef<SavedManualUi | null | undefined>(undefined);
   if (restoredUiRef.current === undefined) restoredUiRef.current = loadManualUi(symbol);
   const restoredUi = restoredUiRef.current;
-  // Если передан заказ (например, по клику в блоке «Ручные ордера»),
-  // его параметры формируют начальное состояние формы.
+  // Если передан заказ (например, по клику в блоке «Ручные ордера») или
+  // открытый лимитный ордер с биржи — его параметры формируют начальное
+  // состояние формы.
   const ui: SavedManualUi | null = (() => {
+    if (initialLimitOrder) {
+      return {
+        symbol,
+        timeframe: restoredUi?.timeframe ?? "5m",
+        side: initialLimitOrder.side,
+        orderType: "limit",
+        limitPrice: String(initialLimitOrder.limit_price),
+        volume: String(initialLimitOrder.volume_usd),
+        slPct: String(Number(initialLimitOrder.sl_pct.toFixed(4))),
+        tpPct: String(Number(initialLimitOrder.tp_pct.toFixed(4))),
+        aiPanelOpen: restoredUi?.aiPanelOpen ?? false,
+        aiPrompt: restoredUi?.aiPrompt ?? "",
+        aiAnswer: restoredUi?.aiAnswer ?? "",
+        aiApplied: restoredUi?.aiApplied ?? null,
+        aiRec: restoredUi?.aiRec ?? null,
+        limitTtlSec: null,
+        invalidationText: "",
+        invalidationConditions: [],
+      };
+    }
     if (!initialOrder) return restoredUi;
     return {
       symbol,
@@ -1459,7 +1483,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
             : DEFAULT_TP_PCT,
         };
         manualDefaultsRef.current = next;
-        if (initialOrder) return;
+        if (initialOrder || initialLimitOrder) return;
         if (!hasSavedVolume) {
           setVolume((prev) => (prev === String(DEFAULT_VOLUME_USD) ? String(next.volumeUsd) : prev));
         }
@@ -1476,7 +1500,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
     return () => {
       cancelled = true;
     };
-  }, [symbol, initialOrder]);
+  }, [symbol, initialOrder, initialLimitOrder]);
   // Индивидуальный TTL отмены лимита из рекомендации Claude (секунды);
   // null — использовать глобальный TTL из настроек.
   const [limitTtlSec, setLimitTtlSec] = useState<number | null>(ui?.limitTtlSec ?? null);
