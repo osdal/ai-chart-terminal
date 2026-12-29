@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, type MouseEvent } from "react";
 import ManualTradeDialog from "./ManualTradeDialog";
 import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
@@ -7,7 +7,7 @@ import LicensePanel from "./LicensePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { getTradingEnv } from "./lib/envMode";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
-import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
+import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchOpenLimitOrders, cancelOpenLimitOrder, type OpenLimitOrder, type LimitOrderDialogPrefill, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -21,7 +21,7 @@ import {
 import {
   Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap, Megaphone,
   Play, Square, RefreshCw, Settings, Download, Trash2, Wallet, Coins, Layers,
-  CheckCircle2, Search,
+  CheckCircle2, Search, X,
 } from "lucide-react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -1405,6 +1405,264 @@ function StatsTable({ stats, reversals }: { stats: Stats[]; reversals: Record<st
   );
 }
 
+// ── Открытые LIMIT-ордера на бирже ───────────────────────────────────────────
+
+function fmtOrderQty(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  if (n >= 1000) return n.toFixed(2);
+  if (n >= 1) return n.toFixed(4).replace(/\.?0+$/, "");
+  return n.toPrecision(6).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/** Параметры открытого лимитного ордера для стандартного окна с графиком. */
+function buildLimitOrderDialogPrefill(
+  order: OpenLimitOrder,
+  bots: Bot[],
+  manualOrders: ManualOrder[],
+): LimitOrderDialogPrefill {
+  // reduceOnly-лимит закрывает позицию: SELL закрывает LONG, BUY закрывает SHORT.
+  // Обычный лимит — вход: BUY = LONG, SELL = SHORT.
+  const side: "LONG" | "SHORT" = order.reduceOnly
+    ? (order.side === "SELL" ? "LONG" : "SHORT")
+    : (order.side === "BUY" ? "LONG" : "SHORT");
+  const bot = bots.find((b) => b.symbol === order.symbol);
+  const matchedManual = !order.reduceOnly
+    ? manualOrders.find((o) =>
+        o.symbol === order.symbol &&
+        o.side === side &&
+        o.status === "claimed" &&
+        o.order_type === "limit" &&
+        o.limit_price != null &&
+        Math.abs(Number(o.limit_price) - order.price) <= Math.max(order.price * 1e-6, 1e-9))
+    : undefined;
+  const slFromManual = matchedManual && Number(matchedManual.sl_pct) > 0 ? Number(matchedManual.sl_pct) : null;
+  const tpFromManual = matchedManual && Number(matchedManual.tp_pct) > 0 ? Number(matchedManual.tp_pct) : null;
+  const slFromBot = bot && Number(bot.sl_pct) > 0 ? Number(bot.sl_pct) : null;
+  const tpFromBot = bot && Number(bot.tp1_pct) > 0 ? Number(bot.tp1_pct) : null;
+  const qty = order.remainingQty > 0 ? order.remainingQty : order.origQty;
+  const notional = Number((qty * order.price).toFixed(2));
+  return {
+    symbol: order.symbol,
+    side,
+    order_type: "limit",
+    limit_price: order.price,
+    volume_usd: Math.max(1, notional > 0 ? notional : Number(order.notionalUsd.toFixed(2))),
+    sl_pct: slFromManual ?? slFromBot ?? 0.5,
+    tp_pct: tpFromManual ?? tpFromBot ?? 1.0,
+  };
+}
+
+function OpenLimitOrdersPanel({
+  bots,
+  manualOrders,
+  onSelect,
+}: {
+  bots: Bot[];
+  manualOrders: ManualOrder[];
+  onSelect: (order: OpenLimitOrder, prefill: LimitOrderDialogPrefill) => void;
+}) {
+  const [orders, setOrders] = useState<OpenLimitOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [symbolFilter, setSymbolFilter] = useState("all");
+  const [roleFilter, setRoleFilter] = useState<"all" | "entry" | "tp">("all");
+  const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+
+  const load = useCallback(async (fresh = false) => {
+    try {
+      const r = await fetchOpenLimitOrders(fresh);
+      if (!r.ok) {
+        setError(r.error || "Не удалось получить открытые ордера с биржи.");
+        setOrders([]);
+      } else {
+        setOrders(Array.isArray(r.orders) ? r.orders : []);
+        setError(null);
+      }
+      if (r.fetched_at) setFetchedAt(r.fetched_at);
+    } catch (e) {
+      setError(String((e as Error)?.message || e));
+      setOrders([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    void load();
+    const id = window.setInterval(() => { void load(); }, 15000);
+    return () => window.clearInterval(id);
+  }, [load]);
+
+  const symbols = useMemo(
+    () => Array.from(new Set(orders.map((o) => o.symbol))).sort(),
+    [orders],
+  );
+  const filtered = useMemo(
+    () => orders.filter((o) =>
+      (symbolFilter === "all" || o.symbol === symbolFilter) &&
+      (roleFilter === "all" || (roleFilter === "tp" ? o.reduceOnly : !o.reduceOnly))),
+    [orders, symbolFilter, roleFilter],
+  );
+  const buyNotional = filtered.filter((o) => o.side === "BUY").reduce((s, o) => s + o.notionalUsd, 0);
+  const sellNotional = filtered.filter((o) => o.side === "SELL").reduce((s, o) => s + o.notionalUsd, 0);
+
+  const handleCancel = async (e: MouseEvent, o: OpenLimitOrder) => {
+    e.stopPropagation();
+    const roleLabel = o.reduceOnly ? "TP / закрывающий" : "лимитный вход";
+    if (!confirm(
+      `Отменить ${roleLabel} ордер на бирже?\n\n${o.symbol} ${o.side} ${fmtOrderQty(o.remainingQty || o.origQty)} @ ${fmtPrice(o.price)}\n` +
+      "Если это TP/защитный ордер бота, бот может выставить его заново.",
+    )) return;
+    setCancellingId(o.orderId);
+    try {
+      const r = await cancelOpenLimitOrder(o.symbol, o.orderId);
+      if (!r.ok) {
+        alert(r.error || "Не удалось отменить ордер.");
+        return;
+      }
+      setOrders((prev) => prev.filter((x) => x.orderId !== o.orderId));
+      void load(true);
+    } catch (err) {
+      alert(String((err as Error)?.message || err));
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={symbolFilter}
+            onChange={(e) => setSymbolFilter(e.target.value)}
+            className="rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-1.5 text-sm text-[#c9d1d9] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
+          >
+            <option value="all">All symbols</option>
+            {symbols.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+          <select
+            value={roleFilter}
+            onChange={(e) => setRoleFilter(e.target.value as "all" | "entry" | "tp")}
+            className="rounded-md border border-[#2b3440] bg-[#161b22] px-3 py-1.5 text-sm text-[#c9d1d9] focus:outline-none focus:ring-1 focus:ring-[#3b4656]"
+          >
+            <option value="all">Все лимитные</option>
+            <option value="entry">Лимитные входы</option>
+            <option value="tp">TP / закрывающие (reduceOnly)</option>
+          </select>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => { setLoading(true); void load(true); }}
+            className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
+          >
+            <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />Обновить
+          </Button>
+        </div>
+        <div className="text-xs text-[#8b949e]">
+          Ордеров: <span className="text-[#e6edf3]">{filtered.length}</span>
+          {" · "}BUY ≈ ${fmt(buyNotional, 2)}
+          {" · "}SELL ≈ ${fmt(sellNotional, 2)}
+          {fetchedAt && <span className="ml-2 text-[#6e7681]">обновлено {fmtTime(fetchedAt)}</span>}
+        </div>
+      </div>
+
+      {error && (
+        <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          {error}
+        </div>
+      )}
+
+      <Card className="border border-[#2b3440] bg-[#161b22]">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#2b3440] text-xs text-[#6e7681]">
+                  <th className="px-3 py-2 text-left">Пара</th>
+                  <th className="px-3 py-2 text-left">Роль</th>
+                  <th className="px-3 py-2 text-left">Side</th>
+                  <th className="px-3 py-2 text-right">Цена</th>
+                  <th className="px-3 py-2 text-right">Кол-во</th>
+                  <th className="px-3 py-2 text-right">Сумма, $</th>
+                  <th className="px-3 py-2 text-left">Статус</th>
+                  <th className="px-3 py-2 text-left">Поставлен</th>
+                  <th className="px-3 py-2 text-right">Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((o) => (
+                  <tr
+                    key={`${o.symbol}-${o.orderId}`}
+                    onClick={() => onSelect(o, buildLimitOrderDialogPrefill(o, bots, manualOrders))}
+                    className="cursor-pointer border-b border-[#2b3440]/50 transition hover:bg-[#1c222b]"
+                    title="Открыть график с параметрами ордера"
+                  >
+                    <td className="px-3 py-2 text-xs font-medium text-[#e6edf3]">{o.symbol}</td>
+                    <td className="px-3 py-2 text-xs">
+                      {o.reduceOnly ? (
+                        <span className="text-emerald-300">TP / закрывающий</span>
+                      ) : (
+                        <span className="text-sky-300">Лимитный вход</span>
+                      )}
+                    </td>
+                    <td className={`px-3 py-2 text-xs font-semibold ${o.side === "BUY" ? "text-emerald-300" : "text-red-300"}`}>
+                      {o.side}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs text-[#c9d1d9]">${fmtPrice(o.price)}</td>
+                    <td className="px-3 py-2 text-right font-mono text-xs text-[#c9d1d9]">
+                      {fmtOrderQty(o.remainingQty)}
+                      {o.executedQty > 0 && (
+                        <span className="ml-1 text-[10px] text-amber-300">исп. {fmtOrderQty(o.executedQty)}</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-xs text-[#c9d1d9]">${fmt(o.notionalUsd, 2)}</td>
+                    <td className="px-3 py-2 text-xs text-[#8b949e]">
+                      {o.status === "PARTIALLY_FILLED" ? "PARTIALLY_FILLED" : o.status || "NEW"}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-[#8b949e]">{fmtTime(new Date(o.time).toISOString())}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        disabled={cancellingId === o.orderId}
+                        onClick={(e) => void handleCancel(e, o)}
+                        className="inline-flex items-center gap-1 rounded border border-red-500/40 px-2 py-1 text-[11px] text-red-300 transition hover:bg-red-500/10 disabled:opacity-50"
+                      >
+                        <X className="w-3 h-3" />
+                        {cancellingId === o.orderId ? "Отмена…" : "Отменить"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!loading && filtered.length === 0 && !error && (
+                  <tr>
+                    <td colSpan={9} className="px-3 py-6 text-center text-xs text-[#6e7681]">
+                      Открытых лимитных ордеров нет.
+                    </td>
+                  </tr>
+                )}
+                {loading && orders.length === 0 && !error && (
+                  <tr>
+                    <td colSpan={9} className="px-3 py-6 text-center text-xs text-[#6e7681]">
+                      Загрузка открытых ордеров…
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+      <p className="mt-2 text-[11px] text-[#6e7681]">
+        Клик по строке открывает стандартное окно с графиком и подставленными параметрами ордера
+        (направление, цена лимита, размер, SL/TP). Список обновляется автоматически раз в 15 секунд.
+      </p>
+    </div>
+  );
+}
+
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
 
@@ -1513,6 +1771,11 @@ export default function Dashboard() {
 
   // Заказ, переданный в диалог (например, по клику в блоке «Ручные ордера»).
   const [manualDialogPrefill, setManualDialogPrefill] = useState<ManualOrder | null>(null);
+  // Подвкладка внутри Trades: история сделок или открытые лимитные ордера с биржи.
+  const [tradesSubTab, setTradesSubTab] = useState<"trades" | "limit-orders">("trades");
+  // Параметры открытого лимитного ордера, переданные в стандартное окно с графиком.
+  const [limitDialogPrefill, setLimitDialogPrefill] = useState<LimitOrderDialogPrefill | null>(null);
+  const [limitDialogKey, setLimitDialogKey] = useState<string>("");
 
   // Список ручных ордеров (включая лимитные) с удалением вручную.
   const [manualOrders, setManualOrders] = useState<ManualOrder[]>([]);
@@ -2388,6 +2651,43 @@ export default function Dashboard() {
               />
             </TabsContent>
             <TabsContent value="trades" className="mt-4">
+              <div className="mb-3 inline-flex rounded-md border border-[#2b3440] bg-[#161b22] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTradesSubTab("trades")}
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition ${
+                    tradesSubTab === "trades"
+                      ? "bg-[#2b3440] text-white"
+                      : "text-[#8b949e] hover:text-[#c9d1d9]"
+                  }`}
+                >
+                  <BarChart2 className="mr-1.5 inline h-3.5 w-3.5" />Сделки
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTradesSubTab("limit-orders")}
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition ${
+                    tradesSubTab === "limit-orders"
+                      ? "bg-[#2b3440] text-white"
+                      : "text-[#8b949e] hover:text-[#c9d1d9]"
+                  }`}
+                >
+                  Лимитные ордера
+                </button>
+              </div>
+              {tradesSubTab === "limit-orders" ? (
+                <OpenLimitOrdersPanel
+                  bots={bots}
+                  manualOrders={manualOrders}
+                  onSelect={(order, prefill) => {
+                    setManualDialogPrefill(null);
+                    setLimitDialogPrefill(prefill);
+                    setLimitDialogKey(`${order.symbol}-${order.orderId}`);
+                    setManualSymbol(order.symbol);
+                  }}
+                />
+              ) : (
+              <>
               <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <select
                   value={selectedSymbol}
@@ -2477,6 +2777,8 @@ export default function Dashboard() {
                 </CardContent>
               </Card>
               <TradesTable trades={filteredTrades} bots={bots} onOpenManual={setManualSymbol} />
+              </>
+              )}
             </TabsContent>
 
             {IS_LIVE && (
@@ -2537,7 +2839,7 @@ export default function Dashboard() {
               {manualOrders.map((o) => (
                 <tr
                   key={o.id}
-                  onClick={() => { setManualSymbol(o.symbol); setManualDialogPrefill(o); }}
+                  onClick={() => { setLimitDialogPrefill(null); setManualSymbol(o.symbol); setManualDialogPrefill(o); }}
                   className="cursor-pointer border-b border-[#2b3440]/50"
                   title="Открыть диалог ручного входа для символа"
                 >
@@ -2616,13 +2918,24 @@ export default function Dashboard() {
 
       {manualSymbol && (
         <ManualTradeDialog
-          key={manualDialogPrefill != null ? `order-${manualDialogPrefill.id}` : manualSymbol}
+          key={
+            manualDialogPrefill != null
+              ? `order-${manualDialogPrefill.id}`
+              : limitDialogPrefill != null
+                ? `limit-${limitDialogKey}`
+                : manualSymbol
+          }
           symbol={manualSymbol}
           modeEnabled={true}
           paidAiAvailable={!!license && license.edition === "pro" && license.licensed && license.canStartNewEntries}
-          onClose={() => { setManualSymbol(null); setManualDialogPrefill(null); }}
+          onClose={() => {
+            setManualSymbol(null);
+            setManualDialogPrefill(null);
+            setLimitDialogPrefill(null);
+          }}
           onOpened={() => { void load(); }}
           initialOrder={manualDialogPrefill}
+          initialLimitOrder={limitDialogPrefill}
         />
       )}
       {/* Постоянный футер с предупреждением о рисках */}

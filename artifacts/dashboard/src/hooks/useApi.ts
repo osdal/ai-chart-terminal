@@ -229,6 +229,62 @@ export async function fetchManualOrders(
   return apiFetch(`${API}/manual-orders?${qs.toString()}`);
 }
 
+// ── Открытые LIMIT-ордера на бирже (вкладка Trades → Лимитные ордера) ───────
+export interface OpenLimitOrder {
+  orderId: number;
+  clientOrderId: string;
+  symbol: string;
+  side: "BUY" | "SELL" | string;
+  type: string;
+  price: number;
+  origQty: number;
+  executedQty: number;
+  remainingQty: number;
+  avgPrice: number;
+  status: string;
+  reduceOnly: boolean;
+  time: number;
+  updateTime: number;
+  notionalUsd: number;
+}
+
+export interface OpenLimitOrdersResponse {
+  ok: boolean;
+  env?: string;
+  orders: OpenLimitOrder[];
+  error?: string;
+  fetched_at?: string;
+  cached?: boolean;
+}
+
+export async function fetchOpenLimitOrders(fresh = false): Promise<OpenLimitOrdersResponse> {
+  const qs = fresh ? "?fresh=1" : "";
+  return apiFetch(`${API}/live/open-orders${qs}`, { timeoutMs: ACTION_TIMEOUT_MS });
+}
+
+export async function cancelOpenLimitOrder(
+  symbol: string,
+  orderId: number,
+): Promise<{ ok: boolean; error?: string; canceled?: { symbol: string; orderId: number; status: string } }> {
+  return apiFetch(`${API}/live/open-orders/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, orderId }),
+    timeoutMs: ACTION_TIMEOUT_MS,
+  });
+}
+
+/** Значения лимитного ордера для предзаполнения стандартного окна с графиком. */
+export interface LimitOrderDialogPrefill {
+  symbol: string;
+  side: ManualOrderSide;
+  order_type: "limit";
+  limit_price: number;
+  volume_usd: number;
+  sl_pct: number;
+  tp_pct: number;
+}
+
 export type ManualAiProvider = "gemini" | "openrouter" | "groq" | "openrouter_paid";
 
 export interface ManualAiQuota {

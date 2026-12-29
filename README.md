@@ -71,7 +71,7 @@ chmod +x install.sh
 
 - `/settings` — отдельная защищённая страница: вход по `SETTINGS_PASSWORD` (или `SETTINGS_ADMIN_TOKEN`), сессия в HttpOnly-cookie. Все ключи хранятся в `.env.live`, в интерфейсе показывается только маска последних 4 символов; ключи можно задать, заменить и удалить.
 - **Локальная версия (единый архив):** на `/settings` доступны ключи Binance и панель лицензии; карточки AI-ключей заблокированы в FREE с пометкой «только в PRO». Ручного переключателя тарифа нет — PRO включается только донатом USDT BEP20 и одноразовым кодом активации на https://ai-chart.duckdns.org/pro/ либо в панели «Лицензия» дашборда. После активации доступен полный PRO, после истечения/отзыва — обычный FREE (1 пара, ручной ИИ, ручные заявки разрешены).
-- Под карточками ключей на `/settings` есть ссылки на страницы регистрации: Binance (`https://www.binance.com/en/register`, API-ключи — `https://www.binance.com/en/futures/account/api-management`), Google AI Studio (`https://aistudio.google.com/`), OpenRouter (`https://openrouter.ai/keys`) и Groq (`https://console.groq.com/keys`).
+- Под карточками ключей на `/settings` есть ссылки на страницы регистрации: Binance (`https://www.binance.com/register?ref=F8XZ4UVQ`, API-ключи — `https://www.binance.com/en/futures/account/api-management`), Google AI Studio (`https://aistudio.google.com/`), OpenRouter (`https://openrouter.ai/keys`) и Groq (`https://console.groq.com/keys`).
 - **Владельческий сайт** (`ai-chart.duckdns.org`): дополнительно есть ручной переключатель FREE/PRO без оплаты. Переключение сразу действует на новые запуски пар, новые ручные заявки и доступность AI; уже запущенные боты не останавливаются. В PRO-режиме сайта бесплатные AI-провайдеры работают без квоты.
 
 ## Обновления локальной версии

@@ -1283,7 +1283,7 @@ export default function SettingsPage() {
                       символов.
                     </p>
                     <p className="text-[11px] text-[#8b949e]">
-                      Регистрация: <a href="https://www.binance.com/en/register" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/register</a> · Ключи API (Live): <a href="https://www.binance.com/en/futures/account/api-management" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/futures/account/api-management</a>
+                      Регистрация: <a href="https://www.binance.com/register?ref=F8XZ4UVQ" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/register</a> · Ключи API (Live): <a href="https://www.binance.com/en/futures/account/api-management" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/futures/account/api-management</a>
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-3 px-4 pb-4">

@@ -5,7 +5,7 @@ import path from "path";
 import { db, botsTable, tradesTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { BOT_DIR, BOT_ENV } from "../botPaths";
-import { binanceRequest, syncBinanceTime } from "../grid-orders-lib";
+import { binanceRequest, getBinanceEnv, syncBinanceTime } from "../grid-orders-lib";
 import { getLiveAccount, getWalletBalanceUsd } from "../lib/account-balance";
 import {
   dailyRiskSnapshot,
@@ -517,6 +517,134 @@ async function checkMaxDrawdownLegacy(): Promise<void> {
     console.error("[live] drawdown check failed:", String(e));
   }
 }
+
+// ── Открытые LIMIT-ордера на бирже (вкладка Trades → Лимитные ордера) ───────
+// GET /fapi/v1/openOrders без symbol отдаёт все открытые обычные ордера
+// (вес 40). Кэшируем на 10 секунд, чтобы автообновление дашборда не съедало
+// общий IP-лимит Binance (2400/мин на все боты).
+interface OpenLimitOrderView {
+  orderId: number;
+  clientOrderId: string;
+  symbol: string;
+  side: string;
+  type: string;
+  price: number;
+  origQty: number;
+  executedQty: number;
+  remainingQty: number;
+  avgPrice: number;
+  status: string;
+  reduceOnly: boolean;
+  time: number;
+  updateTime: number;
+  notionalUsd: number;
+}
+
+let openLimitOrdersCache: { key: string; ts: number; orders: OpenLimitOrderView[] } | null = null;
+
+function friendlyBinanceOrderError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e ?? "");
+  if (/401|403|-2014|-2015/.test(raw)) {
+    return BOT_ENV === "testnet"
+      ? "Ключи Binance Testnet не настроены или неверны. Сохраните API key/secret на /settings."
+      : "Ключи Binance не настроены или неверны. Сохраните API key/secret на /settings.";
+  }
+  if (/429|-1003|-429|rate limited/i.test(raw)) {
+    return "Binance временно ограничил запросы (rate limit). Повторите через минуту.";
+  }
+  return raw || "Не удалось получить открытые ордера с Binance.";
+}
+
+function missingBinanceKeysMessage(): string {
+  return BOT_ENV === "testnet"
+    ? "Ключи Binance Testnet не заданы. Укажите API key/secret на /settings."
+    : "Ключи Binance не заданы. Укажите API key/secret на /settings.";
+}
+
+router.get("/open-orders", async (req, res) => {
+  const { apiKey, apiSecret, testnet } = getBinanceEnv();
+  if (!apiKey || !apiSecret) {
+    res.json({ ok: false, env: BOT_ENV, orders: [], error: missingBinanceKeysMessage() });
+    return;
+  }
+  const force = String(req.query?.fresh ?? "") === "1";
+  const cacheKey = `${BOT_ENV}:${testnet ? "testnet" : "live"}:${apiKey.slice(0, 8)}:${apiKey.length}`;
+  if (
+    !force &&
+    openLimitOrdersCache &&
+    openLimitOrdersCache.key === cacheKey &&
+    Date.now() - openLimitOrdersCache.ts < 10_000
+  ) {
+    res.json({
+      ok: true,
+      env: BOT_ENV,
+      orders: openLimitOrdersCache.orders,
+      fetched_at: new Date(openLimitOrdersCache.ts).toISOString(),
+      cached: true,
+    });
+    return;
+  }
+  try {
+    await syncBinanceTime();
+    const raw = await binanceRequest("GET", "/fapi/v1/openOrders", {});
+    const list: any[] = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const orders: OpenLimitOrderView[] = list
+      .filter((o) => String(o?.type ?? "").toUpperCase() === "LIMIT")
+      .map((o) => {
+        const price = Number(o?.price) || 0;
+        const origQty = Number(o?.origQty) || 0;
+        const executedQty = Number(o?.executedQty) || 0;
+        return {
+          orderId: Number(o?.orderId) || 0,
+          clientOrderId: String(o?.clientOrderId ?? ""),
+          symbol: String(o?.symbol ?? ""),
+          side: String(o?.side ?? ""),
+          type: String(o?.type ?? ""),
+          price,
+          origQty,
+          executedQty,
+          remainingQty: Math.max(0, origQty - executedQty),
+          avgPrice: Number(o?.avgPrice) || 0,
+          status: String(o?.status ?? ""),
+          reduceOnly: o?.reduceOnly === true || String(o?.reduceOnly ?? "").toLowerCase() === "true",
+          time: Number(o?.time) || 0,
+          updateTime: Number(o?.updateTime) || 0,
+          notionalUsd: price * origQty,
+        };
+      })
+      .filter((o) => o.orderId > 0 && o.symbol)
+      .sort((a, b) => b.time - a.time);
+    openLimitOrdersCache = { key: cacheKey, ts: Date.now(), orders };
+    res.json({ ok: true, env: BOT_ENV, orders, fetched_at: new Date().toISOString() });
+  } catch (e) {
+    res.json({ ok: false, env: BOT_ENV, orders: [], error: friendlyBinanceOrderError(e) });
+  }
+});
+
+router.post("/open-orders/cancel", async (req, res) => {
+  const symbol = String(req.body?.symbol ?? "").toUpperCase().trim();
+  const orderId = Number(req.body?.orderId);
+  if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || !Number.isFinite(orderId) || orderId <= 0) {
+    res.json({ ok: false, error: "Некорректные параметры ордера" });
+    return;
+  }
+  const { apiKey, apiSecret } = getBinanceEnv();
+  if (!apiKey || !apiSecret) {
+    res.json({ ok: false, error: missingBinanceKeysMessage() });
+    return;
+  }
+  try {
+    await syncBinanceTime();
+    const r = await binanceRequest("DELETE", "/fapi/v1/order", { symbol, orderId });
+    openLimitOrdersCache = null;
+    res.json({
+      ok: true,
+      canceled: { symbol, orderId, status: String(r?.status ?? "CANCELED") },
+    });
+  } catch (e) {
+    res.json({ ok: false, error: friendlyBinanceOrderError(e) });
+  }
+});
 
 router.get("/drawdown", async (_req, res) => {
   // Порог — глобальный max_position_loss_pct (файл лимитов), он же в дашборде.
