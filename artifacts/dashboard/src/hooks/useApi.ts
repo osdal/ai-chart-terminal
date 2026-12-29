@@ -1,4 +1,4 @@
-const ENV_API = import.meta.env.VITE_API_URL as string | undefined;
+import { getApiBase } from "../lib/envMode";
 
 // По умолчанию ходим на ОТНОСИТЕЛЬНЫЙ /api: запрос уходит на тот же vite-сервер,
 // который отдаёт дашборд, и проксируется в нужный API (см. vite.config.ts).
@@ -6,7 +6,10 @@ const ENV_API = import.meta.env.VITE_API_URL as string | undefined;
 // дашборд, открытый через SSH-туннель на нестандартном порту, показывал данные
 // ЧУЖОГО стека: тот, что слушал этот порт локально. Относительный путь
 // делает дашборд независимым от того, на каком порту он открыт.
-let API = ENV_API || "/api";
+//
+// При переключении Live/Testnet в /settings (cookie bot_env) getApiBase()
+// возвращает /api-alt — vite-прокси направляет его в API другого окружения.
+const API = getApiBase();
 
 // Таймаут на запрос. Без него «полуживое» соединение (оборванный SSH-туннель,
 // потерянный пакет) оставляло fetch висеть минутами: кнопка Start/Stop
@@ -1055,6 +1058,7 @@ export interface SettingsSession {
   configured: boolean;
   authenticated: boolean;
   hostedSite: boolean;
+  env?: string;
 }
 
 export interface SettingsMaskedField {
@@ -1105,6 +1109,8 @@ export interface ManualOrderDefaults {
 
 export interface SettingsSnapshot {
   hostedSite: boolean;
+  /** Окружение API, который ответил: "live" или "testnet". */
+  env: string;
   mode: {
     edition: LicenseEdition;
     hostedSite: boolean;

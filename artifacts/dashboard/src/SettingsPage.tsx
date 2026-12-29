@@ -33,6 +33,7 @@ import {
 } from "./hooks/useApi";
 import LicensePanel from "./LicensePanel";
 import UpdatesPanel from "./UpdatesPanel";
+import { getTradingEnv, setTradingEnv, type TradingEnv } from "./lib/envMode";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -122,7 +123,7 @@ function SecretSettingRow({
 
   const remove = async () => {
     if (disabled) return;
-    if (!window.confirm(`Удалить ключ ${title} (${envName}) из .env.live?`)) return;
+    if (!window.confirm(`Удалить ключ ${title} (${envName})?`)) return;
     setBusy("delete");
     setError(null);
     setMessage(null);
@@ -940,6 +941,26 @@ export default function SettingsPage() {
     });
   };
 
+  const tradingEnv = getTradingEnv();
+  const switchTradingEnv = (next: TradingEnv) => {
+    if (next === tradingEnv) return;
+    const labelNext =
+      next === "testnet"
+        ? "TESTNET (Binance Futures Testnet, виртуальные деньги)"
+        : "LIVE (Binance Futures, реальные деньги)";
+    if (
+      !window.confirm(
+        `Переключить дашборд в режим ${labelNext}?\n\n` +
+          `Страница перезагрузится и будет работать с ${next}-стеком: свои ключи Binance, боты, позиции и база. ` +
+          `Боты другого режима не останавливаются.`,
+      )
+    ) {
+      return;
+    }
+    setTradingEnv(next);
+    window.location.reload();
+  };
+
   const edition: LicenseEdition = snapshot?.mode.edition ?? "free";
   const hostedSite = snapshot?.hostedSite ?? session?.hostedSite ?? false;
   const isProActive =
@@ -969,12 +990,21 @@ export default function SettingsPage() {
                 Настройки
               </h1>
               <p className="text-[11px] text-[#8b949e] sm:text-xs">
-                Ключи Binance и AI, режим Free/PRO. Доступ только после входа.
+                Ключи Binance и AI, режим Live/Testnet и Free/PRO. Доступ только после входа.
               </p>
             </div>
           </div>
           {session?.authenticated && (
             <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                className={
+                  tradingEnv === "live"
+                    ? "border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-300"
+                    : "border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
+                }
+              >
+                {tradingEnv === "live" ? "LIVE" : "TESTNET"}
+              </Badge>
               <Badge
                 className={
                   edition === "pro"
@@ -1130,6 +1160,104 @@ export default function SettingsPage() {
 
             {snapshot && (
               <>
+                {/* Режим торговли: Live / Testnet */}
+                <Card className="border border-[#2b3440] bg-[#161b22]">
+                  <CardHeader className="px-4 pb-2 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <CardTitle className="text-base text-[#e6edf3]">
+                        Режим торговли: Live / Testnet
+                      </CardTitle>
+                      <Badge
+                        className={
+                          tradingEnv === "live"
+                            ? "border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-300"
+                            : "border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300"
+                        }
+                      >
+                        {tradingEnv === "live"
+                          ? "LIVE · реальные деньги"
+                          : "TESTNET · виртуальные деньги"}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-[#8b949e]">
+                      Переключатель меняет окружение всего дашборда: в Live работают ключи{" "}
+                      <span className="font-mono">.env.live</span>, live-боты и база{" "}
+                      <span className="font-mono">bot_live.db</span>; в Testnet — ключи{" "}
+                      <span className="font-mono">.env.testnet</span>, testnet-боты и база{" "}
+                      <span className="font-mono">bot_testnet.db</span>. У каждого режима свои боты,
+                      позиции и настройки.
+                    </p>
+                  </CardHeader>
+                  <CardContent className="space-y-3 px-4 pb-4">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => switchTradingEnv("live")}
+                        disabled={tradingEnv === "live"}
+                        className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-70 ${
+                          tradingEnv === "live"
+                            ? "border-red-500/50 bg-red-500/10"
+                            : "border-[#2b3440] bg-[#0d1117]/40 hover:border-red-500/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-red-300">LIVE</span>
+                          {tradingEnv === "live" ? (
+                            <CheckCircle2 className="h-4 w-4 text-red-300" />
+                          ) : (
+                            <span className="text-[10px] uppercase tracking-wide text-[#6e7681]">
+                              переключить
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#8b949e]">
+                          Реальные деньги · Binance Futures Live
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => switchTradingEnv("testnet")}
+                        disabled={tradingEnv === "testnet"}
+                        className={`rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-70 ${
+                          tradingEnv === "testnet"
+                            ? "border-sky-500/50 bg-sky-500/10"
+                            : "border-[#2b3440] bg-[#0d1117]/40 hover:border-sky-500/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-sky-300">TESTNET</span>
+                          {tradingEnv === "testnet" ? (
+                            <CheckCircle2 className="h-4 w-4 text-sky-300" />
+                          ) : (
+                            <span className="text-[10px] uppercase tracking-wide text-[#6e7681]">
+                              переключить
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#8b949e]">
+                          Виртуальные деньги · Binance Futures Testnet
+                        </div>
+                      </button>
+                    </div>
+                    {snapshot.env && snapshot.env !== tradingEnv && (
+                      <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Выбран режим {tradingEnv.toUpperCase()}, но API отвечает из{" "}
+                          {snapshot.env.toUpperCase()}. Проверьте, что контейнер API этого режима
+                          запущен, и перезагрузите страницу.
+                        </span>
+                      </div>
+                    )}
+                    <p className="text-[11px] text-[#6e7681]">
+                      API сейчас:{" "}
+                      <span className="font-mono text-[#8b949e]">{snapshot.env || "—"}</span>.
+                      Переключение не останавливает ботов другого режима и не закрывает открытые
+                      позиции.
+                    </p>
+                  </CardContent>
+                </Card>
+
                 {/* Binance Live / Testnet */}
                 <Card className="border border-[#2b3440] bg-[#161b22]">
                   <CardHeader className="px-4 pb-2 pt-4">
@@ -1153,6 +1281,9 @@ export default function SettingsPage() {
                       <span className="font-mono">.env.testnet</span>. Функционал одинаковый в Free и
                       PRO. Значения никогда не возвращаются полностью — только маска последних 4
                       символов.
+                    </p>
+                    <p className="text-[11px] text-[#8b949e]">
+                      Регистрация: <a href="https://www.binance.com/en/register" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/register</a> · Ключи API (Live): <a href="https://www.binance.com/en/futures/account/api-management" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/futures/account/api-management</a>
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-3 px-4 pb-4">
@@ -1200,6 +1331,9 @@ export default function SettingsPage() {
                       Gemini, Groq и OpenRouter-free доступны только в PRO: 10 использований за
                       каждый $1 доната (оплаченные дни × 10). Ключи задаются здесь, в браузере
                       ключ не вводится.
+                    </p>
+                    <p className="text-[11px] text-[#8b949e]">
+                      Регистрация: <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">aistudio.google.com</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">openrouter.ai/keys</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">console.groq.com/keys</a>
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-2 px-4 pb-4">
@@ -1264,6 +1398,9 @@ export default function SettingsPage() {
                       Ключ OpenRouter используется только при активном PRO (на сайте — переключатель
                       режима ниже, локально — действующая лицензия). Модель выбирается в окне ручной заявки
                       при заказе анализа. Ключ не принимается из браузера — только из настроек сервера.
+                    </p>
+                    <p className="text-[11px] text-[#8b949e]">
+                      Регистрация: <a href="https://openrouter.ai" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">openrouter.ai</a>
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-2 px-4 pb-4">

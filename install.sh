@@ -222,8 +222,10 @@ else
 fi
 
 # ---------- 7. Запуск ----------
-echo "Сборка и запуск стека (docker compose up -d --build api-live dashboard-live)..."
-docker compose up -d --build api-live dashboard-live
+# api-testnet поднимаем сразу: в /settings есть переключатель Live/Testnet, и
+# дашборд проксирует /api в api-live или api-testnet (см. docker-compose.yml).
+echo "Сборка и запуск стека (api-live, dashboard-live, api-testnet)..."
+docker compose --profile testnet up -d --build api-live dashboard-live api-testnet
 
 # Хост-агент обновлений: скачивает/проверяет/распаковывает обновления и
 # пересобирает compose. Пишет свой лог logs/update_agent.log; повторный запуск
@@ -237,9 +239,9 @@ echo ""
 echo "=== Готово ==="
 echo "  API:       http://localhost:5101"
 echo "  Dashboard: http://localhost:5276"
-echo "  Настройки: http://localhost:5276/settings"
-echo "  Testnet (профиль): API http://localhost:5102, Dashboard http://localhost:5277"
-echo "    Запуск: docker compose --profile testnet up -d api-testnet dashboard-testnet"
+echo "  Настройки: http://localhost:5276/settings  (переключатель Live / Testnet)"
+echo "  Testnet API: http://localhost:5102 (запущен; переключение — в /settings)"
+echo "  Testnet Dashboard: http://localhost:5277 (опционально: docker compose --profile testnet up -d dashboard-testnet)"
 SETTINGS_PASSWORD_SHOW="$(get_env SETTINGS_PASSWORD)"
 if [ -n "$SETTINGS_PASSWORD_SHOW" ]; then
   echo "  Пароль /settings: ${SETTINGS_PASSWORD_SHOW}"

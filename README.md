@@ -71,6 +71,7 @@ chmod +x install.sh
 
 - `/settings` — отдельная защищённая страница: вход по `SETTINGS_PASSWORD` (или `SETTINGS_ADMIN_TOKEN`), сессия в HttpOnly-cookie. Все ключи хранятся в `.env.live`, в интерфейсе показывается только маска последних 4 символов; ключи можно задать, заменить и удалить.
 - **Локальная версия (единый архив):** на `/settings` доступны ключи Binance и панель лицензии; карточки AI-ключей заблокированы в FREE с пометкой «только в PRO». Ручного переключателя тарифа нет — PRO включается только донатом USDT BEP20 и одноразовым кодом активации на https://ai-chart.duckdns.org/pro/ либо в панели «Лицензия» дашборда. После активации доступен полный PRO, после истечения/отзыва — обычный FREE (1 пара, ручной ИИ, ручные заявки разрешены).
+- Под карточками ключей на `/settings` есть ссылки на страницы регистрации: Binance (`https://www.binance.com/en/register`, API-ключи — `https://www.binance.com/en/futures/account/api-management`), Google AI Studio (`https://aistudio.google.com/`), OpenRouter (`https://openrouter.ai/keys`) и Groq (`https://console.groq.com/keys`).
 - **Владельческий сайт** (`ai-chart.duckdns.org`): дополнительно есть ручной переключатель FREE/PRO без оплаты. Переключение сразу действует на новые запуски пар, новые ручные заявки и доступность AI; уже запущенные боты не останавливаются. В PRO-режиме сайта бесплатные AI-провайдеры работают без квоты.
 
 ## Обновления локальной версии
@@ -127,7 +128,7 @@ chmod +x install.sh
   Удаление баннера освобождает слот.
 - Статистика: показы, клики, разбивка по дням (день по Киеву).
 
-## Testnet-стек
+## Testnet-стек и переключатель Live / Testnet
 
 Отдельный стек работает на другом окружении (`testnet`) и не влияет на live:
 
@@ -137,7 +138,16 @@ chmod +x install.sh
 - Ключи Binance Testnet задаются на `/settings` (карточка «Binance Futures Testnet»)
   и пишутся в `.env.testnet`.
 
-Запуск: `docker compose --profile testnet up -d api-testnet dashboard-testnet`.
+На странице **`/settings`** есть переключатель **Live / Testnet**. Он меняет
+окружение всего дашборда: выбор хранится в cookie `bot_env`, а vite-прокси `/api`
+направляет запросы в `api-live` или `api-testnet` (у каждого режима свои ключи,
+боты, позиции и база). Переключение не останавливает ботов другого режима.
+В шапке дашборда и на `/settings` показывается текущий режим (LIVE — красный,
+TESTNET — синий).
+
+`install.sh` и `start.sh` поднимают `api-live`, `dashboard-live` и `api-testnet`
+(чтобы переключатель работал сразу). Отдельный testnet-дашборд не обязателен:
+`docker compose --profile testnet up -d dashboard-testnet` (порт `5277`).
 
 ## Структура
 

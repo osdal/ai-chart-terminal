@@ -26,6 +26,9 @@ services:
       - ./logs:/app/logs
       - ./artifacts/api-server/src:/app/artifacts/api-server/src
       - ./.env.live:/app/.env.live
+      # Второй env-файл нужен, чтобы настройки из /settings могли сохранять
+      # ключи Testnet (карточка Binance Futures Testnet) на хост.
+      - ./.env.testnet:/app/.env.testnet
     environment:
       BOT_ENV: live
       PORT: "5001"
@@ -69,6 +72,8 @@ services:
       - ./artifacts/dashboard/.env.live:/app/artifacts/dashboard/.env.live:ro
     environment:
       DASHBOARD_API_TARGET: http://api-live:5001
+      # Куда vite-прокси /api идёт при переключателе «Testnet» в /settings (cookie bot_env=testnet).
+      DASHBOARD_API_ALT_TARGET: http://api-testnet:5001
     command: pnpm --filter @workspace/dashboard exec vite --host 0.0.0.0 --port 5176 --mode live
     depends_on:
       - api-live
@@ -95,6 +100,8 @@ services:
       - ./logs:/app/logs
       - ./artifacts/api-server/src:/app/artifacts/api-server/src
       - ./.env.testnet:/app/.env.testnet
+      # Симметрично: из testnet-режима /settings тоже можно сохранять ключи Live.
+      - ./.env.live:/app/.env.live
     environment:
       BOT_ENV: testnet
       PORT: "5001"
@@ -139,6 +146,8 @@ services:
       - ./artifacts/dashboard/.env.testnet:/app/artifacts/dashboard/.env.testnet:ro
     environment:
       DASHBOARD_API_TARGET: http://api-testnet:5001
+      # Переключатель «Live» в /settings (cookie bot_env=live) → live API.
+      DASHBOARD_API_ALT_TARGET: http://api-live:5001
     command: pnpm --filter @workspace/dashboard exec vite --host 0.0.0.0 --port 5176 --mode testnet
     depends_on:
       - api-testnet

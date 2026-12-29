@@ -5,6 +5,7 @@ import LivePanel from "./LivePanel";
 import BannerAdBlock from "./BannerAdBlock";
 import LicensePanel from "./LicensePanel";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
+import { getTradingEnv } from "./lib/envMode";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
 import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -1477,7 +1478,8 @@ export default function Dashboard() {
     .sort((a, b) => String(b.exit_time || b.entry_time).localeCompare(String(a.exit_time || a.entry_time)))
     .slice(0, 8);
   const lastReverse = reverseRecent[0] || null;
-  const IS_LIVE = import.meta.env.VITE_THEME === "live";
+  // Режим выбирается в /settings (cookie bot_env) и читается vite-прокси /api.
+  const IS_LIVE = getTradingEnv() === "live";
   // Символ, для которого открыт диалог ручной сделки. null — диалог закрыт.
   // Сам диалог ничего не переоткрывает после TP/SL: это только явное действие.
   // Сохраняем открытый символ, чтобы возврат на вкладку после перезагрузки
@@ -2108,6 +2110,12 @@ export default function Dashboard() {
           LIVE REAL MONEY · реальные деньги · Binance Futures
         </div>
       )}
+      {!IS_LIVE && (
+        <div className="sticky top-0 z-50 flex items-center justify-center gap-2 border-b border-sky-400/50 bg-[#0b4f6c] px-3 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-white shadow-lg">
+          <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+          TESTNET · виртуальные деньги · Binance Futures Testnet
+        </div>
+      )}
       <div className="p-3 sm:p-4 md:p-6">
       {/* Рекламный баннер на всю ширину — в самом верху главной страницы */}
       <BannerAdBlock />
@@ -2116,10 +2124,15 @@ export default function Dashboard() {
         <div>
           <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold sm:text-2xl">
             <span>Trading Bot Dashboard</span>
-            {IS_LIVE && (
+            {IS_LIVE ? (
               <span className="inline-flex items-center gap-1.5 rounded-md border border-red-500/50 bg-red-500/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-red-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
                 LIVE REAL MONEY
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+                TESTNET
               </span>
             )}
           </h1>

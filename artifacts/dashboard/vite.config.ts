@@ -20,6 +20,15 @@ export default defineConfig(({ mode }) => {
     env.DASHBOARD_API_TARGET ||
     (mode === "live" ? "http://localhost:5001" : "http://localhost:5000");
 
+  // Переключатель Live/Testnet в /settings: режим хранится в cookie `bot_env`
+  // (см. src/lib/envMode.ts). Клиент в переключённом режиме ходит на /api-alt,
+  // а vite-прокси ведёт его в API другого окружения (apiAltTarget).
+  // В Docker это api-live и api-testnet в одной сети compose.
+  const apiAltTarget =
+    process.env.DASHBOARD_API_ALT_TARGET ||
+    env.DASHBOARD_API_ALT_TARGET ||
+    (mode === "live" ? "http://localhost:5102" : "http://localhost:5101");
+
   // Сервис регистрации пользователей через Telegram (см. services/registration).
   // Снаружи он доступен как /bot-api/* через Caddy; этот прокси нужен только
   // при прямом доступе к vite-серверу (без домена).
@@ -57,6 +66,14 @@ export default defineConfig(({ mode }) => {
       // отвечает 403 "Blocked request" на любой Host, кроме localhost.
       allowedHosts: [".duckdns.org", ".sslip.io"],
       proxy: {
+        // ВАЖНО: /api-alt должен идти раньше /api — Vite проверяет контексты
+        // по порядку и берёт первый, чей префикс совпал с URL.
+        "/api-alt": {
+          target: apiAltTarget,
+          changeOrigin: true,
+          secure: false,
+          rewrite: (path) => path.replace(/^\/api-alt/, "/api"),
+        },
         "/api": {
           target: apiTarget,
           changeOrigin: true,

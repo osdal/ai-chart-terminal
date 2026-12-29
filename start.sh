@@ -9,7 +9,9 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 mkdir -p data logs
-docker compose up -d api-live dashboard-live
+# api-testnet запускаем вместе с live: в /settings есть переключатель Live/Testnet,
+# и дашборд проксирует /api в выбранный стек (api-live или api-testnet).
+docker compose --profile testnet up -d api-live dashboard-live api-testnet
 
 if [ -f update_agent.py ]; then
   nohup python3 update_agent.py >/dev/null 2>&1 &
@@ -17,5 +19,5 @@ fi
 
 echo "API:       http://localhost:5101"
 echo "Dashboard: http://localhost:5276"
-echo "Настройки: http://localhost:5276/settings"
+echo "Настройки: http://localhost:5276/settings  (там же переключатель Live / Testnet)"
 echo "Агент обновлений запущен (heartbeat: data/update_agent.json, лог: logs/update_agent.log)."

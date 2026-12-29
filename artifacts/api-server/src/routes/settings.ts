@@ -34,6 +34,7 @@ function settingsSnapshot() {
   const lic = licenseStatus();
   return {
     hostedSite: SITE_ADMIN_MODE,
+    env: BOT_ENV,
     mode: {
       edition: lic.edition,
       hostedSite: lic.hostedSite,
@@ -102,6 +103,7 @@ router.get("/session", (req, res) => {
     configured,
     authenticated: configured && isSettingsAuthenticated(req),
     hostedSite: SITE_ADMIN_MODE,
+    env: BOT_ENV,
   });
 });
 

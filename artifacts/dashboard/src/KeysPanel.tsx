@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import { getApiBase } from "./lib/envMode";
 
-const API = "/api/keys";
+const API = `${getApiBase()}/keys`;
 
 export default function KeysPanel() {
   const [mask, setMask] = useState<string | null>(null);

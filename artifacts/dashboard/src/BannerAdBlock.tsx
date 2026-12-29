@@ -5,6 +5,7 @@ import {
   bannerFileUrl,
   type BannerView,
 } from "./hooks/useApi";
+import { getApiBase } from "./lib/envMode";
 
 /** Выбор картинки по ширине экрана (телефон — компактная версия 720×160). */
 function useIsMobile(): boolean {
@@ -79,7 +80,7 @@ export default function BannerAdBlock() {
   return (
     <div className="mb-3 w-full overflow-hidden rounded-lg border border-[#2b3440] bg-[#161b22] sm:mb-4">
       <a
-        href={`/api/banners/click/${banner.id}`}
+        href={`${getApiBase()}/banners/click/${banner.id}`}
         target="_blank"
         rel="noreferrer"
         title="Открыть рекламный баннер в новой вкладке"
