@@ -1508,6 +1508,8 @@ function OpenLimitOrdersPanel({
   const buyNotional = filtered.filter((o) => o.side === "BUY").reduce((s, o) => s + o.notionalUsd, 0);
   const sellNotional = filtered.filter((o) => o.side === "SELL").reduce((s, o) => s + o.notionalUsd, 0);
 
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+
   const handleCancel = async (e: MouseEvent, o: OpenLimitOrder) => {
     e.stopPropagation();
     const roleLabel = o.reduceOnly ? "TP / закрывающий" : "лимитный вход";
@@ -1516,16 +1518,21 @@ function OpenLimitOrdersPanel({
       "Если это TP/защитный ордер бота, бот может выставить его заново.",
     )) return;
     setCancellingId(o.orderId);
+    setCancelNotice(null);
     try {
       const r = await cancelOpenLimitOrder(o.symbol, o.orderId);
       if (!r.ok) {
-        alert(r.error || "Не удалось отменить ордер.");
+        setCancelNotice(r.error || "Не удалось отменить ордер.");
         return;
       }
+      // Убираем из списка сразу, без ожидания ответа биржи.
       setOrders((prev) => prev.filter((x) => x.orderId !== o.orderId));
+      setCancelNotice("Ордер отменён на бирже.");
+      // Небольшая пауза, чтобы Binance успел обработать отмену перед повторным опросом.
+      await new Promise(res => setTimeout(res, 800));
       void load(true);
     } catch (err) {
-      alert(String((err as Error)?.message || err));
+      setCancelNotice(String((err as Error)?.message || err));
     } finally {
       setCancellingId(null);
     }
@@ -1572,6 +1579,15 @@ function OpenLimitOrdersPanel({
       {error && (
         <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           {error}
+        </div>
+      )}
+      {cancelNotice && (
+        <div className={`mb-3 rounded-md px-3 py-2 text-xs font-medium ${
+          cancelNotice === "Ордер отменён на бирже."
+            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+            : "border-red-500/40 bg-red-500/10 text-red-200"
+        }`}>
+          {cancelNotice}
         </div>
       )}
 

@@ -1073,11 +1073,6 @@ function CandleChart({
     ? Math.max(PRICE_TOP, Math.min(hoverY - hoverTagH / 2, PRICE_BOTTOM - hoverTagH))
     : null;
   const currentY = currentPrice != null && Number.isFinite(currentPrice) ? geom.y(currentPrice) : null;
-  const currentTagW = 84;
-  const currentTagH = 18;
-  const currentTagY = currentY != null
-    ? Math.max(PRICE_TOP, Math.min(currentY - currentTagH / 2, PRICE_BOTTOM - currentTagH))
-    : null;
   const limitY = limitPrice != null && Number.isFinite(limitPrice) ? geom.y(limitPrice) : null;
   const limitTagW = 102;
   const limitTagH = 16;
@@ -1237,38 +1232,15 @@ function CandleChart({
           {ema50 && <polyline points={ema50} fill="none" stroke="#e879f9" strokeWidth={1.1} opacity={0.8} />}
 
           {currentY != null && currentPrice != null && currentPrice >= geom.yMin && currentPrice <= geom.yMax && (
-            <g>
-              <line
-                x1={geom.plotL}
-                x2={geom.plotR}
-                y1={currentY}
-                y2={currentY}
-                stroke="#fafafa"
-                strokeWidth={1.2}
-                opacity={0.9}
-              />
-              <rect
-                x={geom.plotR - currentTagW - 2}
-                y={currentTagY ?? currentY}
-                width={currentTagW}
-                height={currentTagH}
-                rx={3}
-                fill="#fafafa"
-                stroke="#09090b"
-                strokeWidth={0.8}
-              />
-              <text
-                x={geom.plotR - currentTagW / 2 - 2}
-                y={(currentTagY ?? currentY) + 12.5}
-                textAnchor="middle"
-                fontSize="10"
-                fontWeight="700"
-                fill="#09090b"
-                fontFamily="monospace"
-              >
-                {fmtPrice(currentPrice)}
-              </text>
-            </g>
+            <line
+              x1={geom.plotL}
+              x2={geom.plotR}
+              y1={currentY}
+              y2={currentY}
+              stroke="#fafafa"
+              strokeWidth={1}
+              opacity={0.5}
+            />
           )}
 
           {hoverIdx != null && (
