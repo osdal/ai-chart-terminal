@@ -4,6 +4,7 @@ import RecommendationsTab from "./RecommendationsTab";
 import LivePanel from "./LivePanel";
 import BannerAdBlock from "./BannerAdBlock";
 import LicensePanel from "./LicensePanel";
+import RegistrationCard from "./RegistrationCard";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { getTradingEnv } from "./lib/envMode";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
@@ -2593,6 +2594,13 @@ export default function Dashboard() {
               <Megaphone className="w-4 h-4 mr-2" />Баннеры
             </a>
           </Button>
+          {license?.hostedSite && (
+            <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
+              <a href="/users" title="Управление пользователями и лицензиями (по паролю)">
+                <Users className="w-4 h-4 mr-2" />Пользователи
+              </a>
+            </Button>
+          )}
         </div>
       </header>
 
@@ -2605,6 +2613,10 @@ export default function Dashboard() {
           <StatsRow stats={stats} account={account} />
 
           <LicensePanel license={license} onChange={setLicense} />
+
+          {license && !license.hostedSite && license.installationId && (
+            <RegistrationCard installationId={license.installationId} />
+          )}
 
           <Tabs defaultValue="chart">
             {/* Сводка reverse-цепочек — видна на любой вкладке */}

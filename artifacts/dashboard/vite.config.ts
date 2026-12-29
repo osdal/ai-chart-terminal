@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
   // Снаружи он доступен как /bot-api/* через Caddy; этот прокси нужен только
   // при прямом доступе к vite-серверу (без домена).
   const regTarget =
-    process.env.DASHBOARD_REG_TARGET || env.DASHBOARD_REG_TARGET || "http://127.0.0.1:5100";
+    process.env.DASHBOARD_REG_TARGET || env.DASHBOARD_REG_TARGET || "https://osdal.duckdns.org";
 
   // Read-only ops-сервис (ops/ops_server.py) для вкладки «Контроль».
   // Это ОТДЕЛЬНЫЙ процесс: api-server не трогаем, иначе нужен рестарт

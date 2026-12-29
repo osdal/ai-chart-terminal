@@ -10,6 +10,7 @@ import {
   Save,
   ShieldCheck,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   deleteAiSetting,
@@ -1104,6 +1105,13 @@ export default function SettingsPage() {
                 Дашборд
               </a>
             </Button>
+            {hostedSite && (
+              <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
+                <a href="/users" title="Управление пользователями и лицензиями (по паролю)">
+                  <Users className="w-4 h-4 mr-2" />Пользователи
+                </a>
+              </Button>
+            )}
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight text-[#e6edf3] sm:text-xl">
                 Настройки

@@ -27,10 +27,20 @@ async function apiFetch(url: string, options: FetchOptions = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { ...init, signal: ctrl.signal });
+    const r = await fetch(url, {
+      ...init,
+      credentials: "same-origin",
+      signal: ctrl.signal,
+    });
     if (!r.ok) {
       const text = await r.text().catch(() => "Unknown error");
-      throw new Error(`API ${r.status}: ${text}`);
+      const err = new Error(`API ${r.status}: ${text}`) as Error & {
+        status?: number;
+        body?: string;
+      };
+      err.status = r.status;
+      err.body = text;
+      throw err;
     }
     return await r.json();
   } catch (e) {
@@ -810,6 +820,29 @@ export async function internalTopUp(amountUsd: number, reason?: string, clientId
 // сервис регистрации; при прямом доступе к vite работает прокси из vite.config.
 const REG_API = "/bot-api/registration";
 
+export interface RegistrationLicenseInstallation {
+  id: number;
+  user_id: number;
+  installation_id: string;
+  device_name: string | null;
+  app_version: string | null;
+  status: string;
+  activated_at: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface RegistrationLicense {
+  exists: boolean;
+  pro_user_id: number | null;
+  paid_until: string | null;
+  active: boolean;
+  days_left: number;
+  active_installation_id: string | null;
+  installation_bound: boolean;
+  installations: RegistrationLicenseInstallation[];
+}
+
 export interface RegisteredUser {
   id: number;
   email: string;
@@ -831,8 +864,10 @@ export interface RegisteredUser {
   bots_count: number;
   consent_messages: boolean;
   consent_at: string | null;
+  installation_id: string | null;
   profile_slug: string;
   profile_url: string;
+  license: RegistrationLicense | null;
 }
 
 export interface RegistrationStats {
@@ -844,12 +879,65 @@ export interface RegistrationStats {
   total_balance_usd: number;
 }
 
+export interface RegistrationStatus {
+  installation_id: string;
+  registered: boolean;
+  user: {
+    telegram_id: number | null;
+    telegram_username: string | null;
+    first_name: string | null;
+    last_name: string | null;
+    status: string;
+    registered_at: string;
+  } | null;
+  license: {
+    active: boolean;
+    paid_until: string | null;
+    days_left: number;
+    installation_bound: boolean;
+  };
+}
+
 export async function registrationUsers(limit = 500): Promise<{ users: RegisteredUser[] }> {
   return apiFetch(`${REG_API}/users?limit=${limit}`);
 }
 
 export async function registrationStats(): Promise<RegistrationStats> {
   return apiFetch(`${REG_API}/stats`);
+}
+
+/** Публичный статус установки: регистрация через Telegram и лицензия. */
+export async function registrationStatus(installationId: string): Promise<RegistrationStatus> {
+  return apiFetch(
+    `${REG_API}/status?installation_id=${encodeURIComponent(installationId)}`,
+    { timeoutMs: 10000 },
+  );
+}
+
+/** Выдать/продлить PRO-лицензию пользователю (админ, дни 1..3650). */
+export async function registrationGrantLicense(
+  id: number,
+  days: number,
+  note = "",
+): Promise<{ ok: boolean; user: RegisteredUser; license: RegistrationLicense }> {
+  return apiFetch(`${REG_API}/users/${id}/license/grant`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ days, note }),
+    timeoutMs: 20000,
+  });
+}
+
+/** Отвязать активную установку от PRO-лицензии пользователя (админ). */
+export async function registrationUnbindLicense(
+  id: number,
+): Promise<{ ok: boolean; user: RegisteredUser; license: RegistrationLicense }> {
+  return apiFetch(`${REG_API}/users/${id}/license/unbind`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    timeoutMs: 20000,
+  });
 }
 
 export async function registrationSetStatus(id: number, status: "active" | "blocked") {
