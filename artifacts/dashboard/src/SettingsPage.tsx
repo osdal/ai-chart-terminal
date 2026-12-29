@@ -14,6 +14,7 @@ import {
 import {
   deleteAiSetting,
   deleteBinanceKeysForEnv,
+  fetchGlobalMaxChainLegs,
   fetchSettings,
   fetchSettingsSession,
   loginSettings,
@@ -30,6 +31,7 @@ import {
   type SettingsMaskedField,
   type SettingsSession,
   type SettingsSnapshot,
+  updateGlobalMaxChainLegs,
 } from "./hooks/useApi";
 import LicensePanel from "./LicensePanel";
 import UpdatesPanel from "./UpdatesPanel";
@@ -812,6 +814,44 @@ export default function SettingsPage() {
   const [modeError, setModeError] = useState<string | null>(null);
   const [modeMessage, setModeMessage] = useState<string | null>(null);
 
+  const [globalMaxChainLegs, setGlobalMaxChainLegsState] = useState<number | null>(null);
+  const [globalMaxChainLegsLoading, setGlobalMaxChainLegsLoading] = useState(false);
+  const [globalMaxChainLegsBusy, setGlobalMaxChainLegsBusy] = useState(false);
+  const [globalMaxChainLegsError, setGlobalMaxChainLegsError] = useState<string | null>(null);
+  const [globalMaxChainLegsMessage, setGlobalMaxChainLegsMessage] = useState<string | null>(null);
+
+  const loadGlobalMaxChainLegs = useCallback(async () => {
+    setGlobalMaxChainLegsLoading(true);
+    setGlobalMaxChainLegsError(null);
+    try {
+      const r = await fetchGlobalMaxChainLegs();
+      setGlobalMaxChainLegsState(r.max_chain_legs ?? null);
+    } catch (e) {
+      setGlobalMaxChainLegsError(errorMessage(e));
+    } finally {
+      setGlobalMaxChainLegsLoading(false);
+    }
+  }, []);
+
+  const saveGlobalMaxChainLegs = useCallback(async (value: number | null) => {
+    setGlobalMaxChainLegsBusy(true);
+    setGlobalMaxChainLegsError(null);
+    setGlobalMaxChainLegsMessage(null);
+    try {
+      await updateGlobalMaxChainLegs(value);
+      setGlobalMaxChainLegsState(value);
+      setGlobalMaxChainLegsMessage(
+        value === null
+          ? "Глобальный лимит ног сброшен — используются per-bot значения из YAML."
+          : `Глобальный лимит ног реверса установлен: ${value} (0 = без лимита).`,
+      );
+    } catch (e) {
+      setGlobalMaxChainLegsError(errorMessage(e));
+    } finally {
+      setGlobalMaxChainLegsBusy(false);
+    }
+  }, []);
+
   const loadSettings = useCallback(async () => {
     setSnapshotLoading(true);
     setLoadError(null);
@@ -829,6 +869,28 @@ export default function SettingsPage() {
       setSnapshotLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const s = await fetchSettingsSession();
+        if (!alive) return;
+        setSession(s);
+        if (s.authenticated) {
+          await loadSettings();
+          await loadGlobalMaxChainLegs();
+        }
+      } catch (e) {
+        if (alive) setSessionError(errorMessage(e));
+      } finally {
+        if (alive) setSessionLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [loadSettings, loadGlobalMaxChainLegs]);
 
   useEffect(() => {
     let alive = true;
@@ -1538,6 +1600,69 @@ export default function SettingsPage() {
                   onAuthError={handleAuthError}
                   onReload={loadSettings}
                 />
+
+                {/* Глобальный лимит ног реверса (max_chain_legs) для всех пар */}
+                <Card className="border border-[#2b3440] bg-[#161b22]">
+                  <CardHeader className="px-4 pb-2 pt-4">
+                    <CardTitle className="text-base text-[#e6edf3]">
+                      Глобальный лимит ног реверса (max_chain_legs)
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 px-4 pb-4">
+                    <p className="text-[11px] text-[#6e7681]">
+                      Ограничивает максимальную длину reverse-цепочки для всех ботов этого
+                      окружения (live/testnet). 0 = без лимита. Пустое значение сбросит
+                      глобальный override — используются per-bot значения из YAML.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={globalMaxChainLegs === null ? "" : String(globalMaxChainLegs)}
+                        onChange={(e) =>
+                          setGlobalMaxChainLegsState(
+                            e.target.value === "" ? null : Number(e.target.value),
+                          )
+                        }
+                        disabled={globalMaxChainLegsBusy || globalMaxChainLegsLoading}
+                        className={inputCls}
+                        placeholder="не задан"
+                      />
+                      <span className="text-[10px] text-[#6e7681]">
+                        {globalMaxChainLegs === null
+                          ? "не задан (per-bot из YAML)"
+                          : globalMaxChainLegs === 0
+                            ? "без лимита"
+                            : `${globalMaxChainLegs} ног`}
+                      </span>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void saveGlobalMaxChainLegs(globalMaxChainLegs)}
+                      disabled={globalMaxChainLegsBusy || globalMaxChainLegsLoading}
+                      className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
+                    >
+                      {globalMaxChainLegsBusy ? (
+                        <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Сохранить глобально
+                    </Button>
+                    {globalMaxChainLegsError && (
+                      <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                        {globalMaxChainLegsError}
+                      </div>
+                    )}
+                    {globalMaxChainLegsMessage && (
+                      <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                        {globalMaxChainLegsMessage}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
 
               </>
             )}
