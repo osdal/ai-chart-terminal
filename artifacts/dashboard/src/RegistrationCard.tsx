@@ -19,23 +19,13 @@ function errorMessage(e: unknown): string {
  * и показывает статус привязки установки (регистрация + лицензия).
  */
 export default function RegistrationCard({ installationId }: { installationId: string | null }) {
-  if (!installationId) return null;
-  return <RegistrationCardInner installationId={installationId} />;
-}
-
-/**
- * Внутренний компонент с хуками: вынесен отдельно, чтобы не нарушать
- * Rules of Hooks при раннем return null выше.
- */
-function RegistrationCardInner({ installationId }: { installationId: string }) {
   const [status, setStatus] = useState<RegistrationStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [checkBusy, setCheckBusy] = useState(false);
 
-  const registerUrl = `https://osdal.duckdns.org/scalper-register/?install=${encodeURIComponent(installationId)}`;
-
   useEffect(() => {
+    if (!installationId) return;
     let alive = true;
     (async () => {
       try {
@@ -54,11 +44,16 @@ function RegistrationCardInner({ installationId }: { installationId: string }) {
     };
   }, [installationId]);
 
+  if (!installationId) return null;
+
+  const installId = installationId;
+  const registerUrl = `https://osdal.duckdns.org/scalper-register/?install=${encodeURIComponent(installId)}`;
+
   const refresh = async () => {
     setCheckBusy(true);
     try {
       setError(null);
-      const s = await registrationStatus(installationId);
+      const s = await registrationStatus(installId);
       setStatus(s);
     } catch (e) {
       setError(errorMessage(e));
@@ -165,9 +160,9 @@ function RegistrationCardInner({ installationId }: { installationId: string }) {
                 {paidUntil && licActive && (
                   <span className="text-[#8b949e]">· до {formatKyiv(paidUntil)}</span>
                 )}
-                {licActive && daysLeft && (
+                {licActive && daysLeft ? (
                   <span className="text-[#8b949e]">· {daysLeft} дн.</span>
-                )}
+                ) : null}
               </span>
               <span className="flex items-center gap-1">
                 {installationBound ? (
@@ -177,7 +172,7 @@ function RegistrationCardInner({ installationId }: { installationId: string }) {
                 )}
               </span>
               <span className="flex items-center gap-1 font-mono text-xs text-[#6e7681]">
-                ID: {shortInstallation(installationId)}
+                ID: {shortInstallation(installId)}
               </span>
             </div>
           )}

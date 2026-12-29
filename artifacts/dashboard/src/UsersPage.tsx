@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -22,6 +22,8 @@ import {
   registrationGrantLicense,
   registrationSetStatus,
   registrationStats,
+  registrationSetGift,
+  registrationSettings,
   registrationUnbindLicense,
   registrationUsers,
   type LicenseStatus,
@@ -163,7 +165,7 @@ export default function UsersPage() {
       setUsers(res.users || []);
     } catch (e) {
       if (isAuthError(e)) {
-        setUsers(null as unknown as RegisteredUser[]);
+        setUsers([]);
       } else {
         setUsersError(errorMessage(e));
       }
@@ -299,11 +301,8 @@ export default function UsersPage() {
 
   const loadGift = useCallback(async () => {
     try {
-      const s = await fetch("/bot-api/registration/settings", {
-        credentials: "same-origin",
-      });
-      const data = await s.json();
-      setGift(String(data.default_gift_usd ?? 0));
+      const s = await registrationSettings();
+      setGift(String(s.default_gift_usd ?? 0));
     } catch {
       /* не критично */
     }
@@ -317,15 +316,8 @@ export default function UsersPage() {
     }
     setGiftBusy(true);
     try {
-      const res = await fetch("/bot-api/registration/settings", {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ default_gift_usd: value }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setGiftMessage(`Сохранено: ${data.default_gift_usd} $`);
+      const res = await registrationSetGift(value);
+      setGiftMessage(`Сохранено: ${res.default_gift_usd} $`);
       setTimeout(() => setGiftMessage(null), 4000);
     } catch (e) {
       setGiftMessage(errorMessage(e));
@@ -703,16 +695,6 @@ export default function UsersPage() {
                                     : "не активно"}
                                 </div>
                                 <div className="flex items-center gap-1 mt-1">
-                                  <input
-                                    type="number"
-                                    step="1"
-                                    min="1"
-                                    max="3650"
-                                    placeholder="дни"
-                                    className={`rounded border border-[#2b3440] bg-[#0d1117] px-2 py-0.5 text-xs text-[#e6edf3] focus:border-[#3b4656] focus:outline-none w-20 ${grantBusy.has(u.id) ? "opacity-50" : ""}`}
-                                    // store days in a temp ref via closure: use a local state approach below
-                                  />
-                                  {/* Days input handled via per-row state is complex; use a simple uncontrolled input read on click */}
                                   <Button
                                     size="sm"
                                     disabled={grantBusy.has(u.id)}
@@ -773,7 +755,7 @@ export default function UsersPage() {
 
 // ── pequeño вспомогательный компонент статистической карточки ───────────────
 
-function StatCard({ title, value, subtitle, icon }: { title: string; value: string; subtitle: string; icon: React.ReactNode }) {
+function StatCard({ title, value, subtitle, icon }: { title: string; value: string; subtitle: string; icon: ReactNode }) {
   return (
     <Card className="border border-[#2b3440] bg-[#161b22]">
       <CardContent className="px-4 py-3">

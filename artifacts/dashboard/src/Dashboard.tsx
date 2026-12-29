@@ -22,7 +22,7 @@ import {
 import {
   Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap, Megaphone,
   Play, Square, RefreshCw, Settings, Download, Trash2, Wallet, Coins, Layers,
-  CheckCircle2, Search, X,
+  CheckCircle2, Search, X, Users,
 } from "lucide-react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
