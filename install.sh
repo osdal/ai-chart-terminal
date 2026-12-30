@@ -185,11 +185,21 @@ done
 # .env.testnet: копия .env.live с тестnet-путями (ключи/пароль уже обработаны).
 if [ ! -f .env.testnet ]; then
   cp .env.live .env.testnet
-  sed -i -e 's/^BOT_ENV=.*/BOT_ENV=testnet/' \
-       -e 's#^BOT_CONFIG_DIR=.*#BOT_CONFIG_DIR=./bot/configs/testnet#' \
-       -e 's#^DATABASE_PATH=.*#DATABASE_PATH=./data/bot_testnet.db#' .env.testnet
   chmod 600 .env.testnet 2>/dev/null || true
   echo "Создан .env.testnet (по .env.live, с тестnet-путями)"
+fi
+# Всегда приводим testnet-пути и флаг BINANCE_TESTNET к testnet (в т.ч. для
+# уже существующего .env.testnet): api-server с BOT_ENV=testnet отказывается
+# стартовать, если BINANCE_TESTNET != true, а .env.live содержит false.
+sed -i -e 's/^BOT_ENV=.*/BOT_ENV=testnet/' \
+     -e 's/^BINANCE_TESTNET=.*/BINANCE_TESTNET=true/' \
+     -e 's#^BOT_CONFIG_DIR=.*#BOT_CONFIG_DIR=./bot/configs/testnet#' \
+     -e 's#^DATABASE_PATH=.*#DATABASE_PATH=./data/bot_testnet.db#' .env.testnet
+if ! grep -q '^BINANCE_TESTNET=' .env.testnet; then
+  echo 'BINANCE_TESTNET=true' >> .env.testnet
+fi
+if ! grep -q '^BOT_ENV=' .env.testnet; then
+  echo 'BOT_ENV=testnet' >> .env.testnet
 fi
 
 # ---------- 5. env-файлы дашборда ----------
