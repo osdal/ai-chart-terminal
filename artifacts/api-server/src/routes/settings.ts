@@ -8,6 +8,7 @@ import {
   clearBinanceKeysChanged,
   markBinanceKeysChanged,
   updateEnvValuesForEnv,
+  updateSharedAiEnvValue,
   validApiKey,
   type AiSettingField,
 } from "../lib/settingsStore";
@@ -296,12 +297,13 @@ router.put("/ai/:field", (req, res) => {
     return;
   }
   try {
-    updateEnvValuesForEnv(BOT_ENV, { [AI_FIELD_ENV[field]]: value });
+    // AI-ключи общие для live и testnet: пишем в оба env-файла.
+    updateSharedAiEnvValue(AI_FIELD_ENV[field], value);
     res.json(settingsSnapshot());
   } catch {
     res.status(500).json({
       ok: false,
-      error: "Не удалось записать настройку в .env.live.",
+      error: "Не удалось записать настройку AI в .env.live и .env.testnet.",
     });
   }
 });
@@ -320,12 +322,13 @@ router.delete("/ai/:field", (req, res) => {
     return;
   }
   try {
-    updateEnvValuesForEnv(BOT_ENV, { [AI_FIELD_ENV[field]]: "" });
+    // Удаляем AI-ключ сразу из обоих окружений.
+    updateSharedAiEnvValue(AI_FIELD_ENV[field], "");
     res.json(settingsSnapshot());
   } catch {
     res.status(500).json({
       ok: false,
-      error: "Не удалось удалить настройку из .env.live.",
+      error: "Не удалось удалить настройку AI из .env.live и .env.testnet.",
     });
   }
 });

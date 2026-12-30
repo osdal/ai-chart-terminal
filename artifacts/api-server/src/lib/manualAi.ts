@@ -1,6 +1,6 @@
 import { logger } from "./logger";
 import { licenseStatus } from "./license";
-import { PAID_AI_DEFAULT_MODEL } from "./settingsStore";
+import { PAID_AI_DEFAULT_MODEL, sharedAiEnvValue } from "./settingsStore";
 import {
   aiFreeQuotaInfo,
   consumeAiFreeUse,
@@ -95,16 +95,18 @@ export function manualAiDefaultModel(provider: ManualAiProvider): string {
 }
 
 function manualAiEnvKey(provider: ManualAiProvider): string {
+  // Ключи общие для live и testnet и читаются из env-файлов на каждый вызов:
+  // ключ, сохранённый в одном окружении, сразу виден и во втором контейнере.
   if (provider === "gemini") {
-    return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+    return (sharedAiEnvValue("GEMINI_API_KEY") || sharedAiEnvValue("GOOGLE_API_KEY")).trim();
   }
   if (provider === "openrouter") {
-    return (process.env.OPENROUTER_API_KEY || "").trim();
+    return sharedAiEnvValue("OPENROUTER_API_KEY").trim();
   }
   if (provider === "openrouter_paid") {
-    return (process.env.PAID_AI_OPENROUTER_API_KEY || "").trim();
+    return sharedAiEnvValue("PAID_AI_OPENROUTER_API_KEY").trim();
   }
-  return (process.env.GROQ_API_KEY || "").trim();
+  return sharedAiEnvValue("GROQ_API_KEY").trim();
 }
 
 export function manualAiPaidAvailable(): boolean {

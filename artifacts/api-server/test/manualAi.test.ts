@@ -7,13 +7,18 @@ import path from "node:path";
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "manual-ai-test-"));
 const SITE_FILE = path.join(TMP_DIR, "site_mode_live.json");
 const USAGE_FILE = path.join(TMP_DIR, "ai_free_usage_live.json");
+const ENV_FILE = path.join(TMP_DIR, ".env.live");
+const TESTNET_ENV_FILE = path.join(TMP_DIR, ".env.testnet");
 process.env.BOT_ENV = "live";
+process.env.SETTINGS_ENV_FILE = ENV_FILE;
 process.env.SITE_MODE_FILE = SITE_FILE;
 process.env.AI_FREE_USAGE_DIR = TMP_DIR;
 process.env.AI_FREE_USAGE_FILE = USAGE_FILE;
 
 fs.rmSync(SITE_FILE, { force: true });
 fs.rmSync(USAGE_FILE, { force: true });
+fs.rmSync(ENV_FILE, { force: true });
+fs.rmSync(TESTNET_ENV_FILE, { force: true });
 
 const DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3P9wAAAABJRU5ErkJggg==";
 
@@ -231,6 +236,50 @@ test("Groq: 429 превращается в понятную ошибку про
     );
   } finally {
     setEnv("GROQ_API_KEY", undefined);
+    siteMode.setSiteMode("free");
+  }
+});
+
+test("общие AI-ключи: ключ из env-файла другого окружения используется сразу", async () => {
+  const { manualAi, siteMode } = await loadAll();
+  siteMode.setSiteMode("pro");
+  const oldGemini = process.env.GEMINI_API_KEY;
+  setEnv("GEMINI_API_KEY", "stale-process-key");
+  let calledInit: RequestInit | undefined;
+  const fetchMock = (async (_url: string, init?: RequestInit) => {
+    calledInit = init;
+    return jsonResponse({
+      candidates: [{ content: { parts: [{ text: "{\"direction\":\"WAIT\"}" }] }, finishReason: "STOP" }],
+    });
+  }) as typeof fetch;
+  try {
+    // live-файл с пустым значением, ключ лежит только в .env.testnet
+    // (имитация: ключ сохранили из testnet-контейнера, live не перезапускался).
+    fs.writeFileSync(ENV_FILE, "BOT_ENV=live\nGEMINI_API_KEY=\n");
+    fs.writeFileSync(TESTNET_ENV_FILE, "BOT_ENV=testnet\nGEMINI_API_KEY=shared-from-testnet\n");
+    await manualAi.analyzeManualOrderImage(
+      { prompt: "prompt", imageDataUrl: DATA_URL, provider: "gemini" },
+      fetchMock,
+    );
+    let headers = calledInit?.headers as Record<string, string>;
+    assert.equal(headers["x-goog-api-key"], "shared-from-testnet");
+
+    // Удаление ключа в обоих файлах перекрывает устаревший process.env.
+    fs.writeFileSync(ENV_FILE, "BOT_ENV=live\nGEMINI_API_KEY=\n");
+    fs.writeFileSync(TESTNET_ENV_FILE, "BOT_ENV=testnet\nGEMINI_API_KEY=\n");
+    await assert.rejects(
+      () =>
+        manualAi.analyzeManualOrderImage(
+          { prompt: "prompt", imageDataUrl: DATA_URL, provider: "gemini" },
+          fetchMock,
+        ),
+      (e: unknown) =>
+        e instanceof manualAi.ManualAiError && e.status === 400 && /API-ключ/.test(e.message),
+    );
+  } finally {
+    fs.rmSync(ENV_FILE, { force: true });
+    fs.rmSync(TESTNET_ENV_FILE, { force: true });
+    setEnv("GEMINI_API_KEY", oldGemini);
     siteMode.setSiteMode("free");
   }
 });

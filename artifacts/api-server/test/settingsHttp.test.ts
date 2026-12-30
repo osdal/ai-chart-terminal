@@ -178,6 +178,15 @@ test("HTTP /api/settings: manual-defaults публичный, bots, binance/:env
     assert.equal(r.status, 200);
     assert.equal(r.body.freeAi.gemini.mask, "…1234");
     assert.ok(!r.text.includes("GeminiKey_Test_1234"));
+    // AI-ключ общий: записан и в live, и в testnet.
+    assert.match(
+      fs.readFileSync(path.join(ENV_DIR, ".env.live"), "utf8"),
+      /^GEMINI_API_KEY=GeminiKey_Test_1234$/m,
+    );
+    assert.match(
+      fs.readFileSync(path.join(ENV_DIR, ".env.testnet"), "utf8"),
+      /^GEMINI_API_KEY=GeminiKey_Test_1234$/m,
+    );
 
     r = await request("/api/settings/ai/gemini", {
       method: "DELETE",
@@ -185,6 +194,8 @@ test("HTTP /api/settings: manual-defaults публичный, bots, binance/:env
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.freeAi.gemini.configured, false);
+    assert.match(fs.readFileSync(path.join(ENV_DIR, ".env.live"), "utf8"), /^GEMINI_API_KEY=$/m);
+    assert.match(fs.readFileSync(path.join(ENV_DIR, ".env.testnet"), "utf8"), /^GEMINI_API_KEY=$/m);
 
     r = await request("/api/settings/mode", {
       method: "PUT",

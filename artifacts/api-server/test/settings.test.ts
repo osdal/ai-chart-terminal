@@ -100,6 +100,39 @@ test("settingsStore: маскировка, сохранение коммента
   assert.ok(!store.redactSecrets("Bearer sk-or-v1-abcdefghijklmnop").includes("abcdefghijklmnop"));
 });
 
+test("AI-ключи общие: сохранение пишет в .env.live и .env.testnet, маска видна из любого окружения", async () => {
+  const store = await import("../src/lib/settingsStore.ts");
+  const testnetFile = path.join(TMP_DIR, ".env.testnet");
+  fs.writeFileSync(ENV_FILE, "BOT_ENV=live\nGEMINI_API_KEY=\n");
+  fs.writeFileSync(testnetFile, "BOT_ENV=testnet\n");
+
+  store.updateSharedAiEnvValue("GEMINI_API_KEY", "shared-gemini-key-4321");
+  assert.match(fs.readFileSync(ENV_FILE, "utf8"), /^GEMINI_API_KEY=shared-gemini-key-4321$/m);
+  assert.match(fs.readFileSync(testnetFile, "utf8"), /^GEMINI_API_KEY=shared-gemini-key-4321$/m);
+  assert.equal(process.env.GEMINI_API_KEY, "shared-gemini-key-4321");
+  let view = store.appSettingsView();
+  assert.equal(view.freeAi.gemini.configured, true);
+  assert.equal(view.freeAi.gemini.mask, "…4321");
+
+  // Имитируем второй контейнер: process.env пустой/устаревший, а ключ в файлах есть.
+  setEnv("GEMINI_API_KEY", "");
+  view = store.appSettingsView();
+  assert.equal(view.freeAi.gemini.configured, true);
+  assert.equal(view.freeAi.gemini.mask, "…4321");
+
+  // Удаление очищает оба файла и перекрывает устаревший process.env.
+  store.updateSharedAiEnvValue("GEMINI_API_KEY", "");
+  assert.match(fs.readFileSync(ENV_FILE, "utf8"), /^GEMINI_API_KEY=$/m);
+  assert.match(fs.readFileSync(testnetFile, "utf8"), /^GEMINI_API_KEY=$/m);
+  assert.equal(process.env.GEMINI_API_KEY, undefined);
+  setEnv("GEMINI_API_KEY", "stale-key");
+  view = store.appSettingsView();
+  assert.equal(view.freeAi.gemini.configured, false);
+  assert.equal(view.freeAi.gemini.mask, null);
+  setEnv("GEMINI_API_KEY", undefined);
+  fs.rmSync(testnetFile, { force: true });
+});
+
 test("settingsAuth: пароль/токен, cookie-сессия и fail-closed", async () => {
   setEnv("SETTINGS_PASSWORD", "Test-Password-123");
   setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
@@ -264,6 +297,9 @@ test("AI-разбор: только в PRO, ключ только серверн
   const siteMode = await import("../src/lib/siteMode.ts");
   const manualAi = await import("../src/lib/manualAi.ts");
 
+  // Ключи в этом тесте задаются через process.env — убираем AI-строки из env-файлов.
+  fs.writeFileSync(ENV_FILE, "BOT_ENV=live\n");
+  fs.rmSync(path.join(TMP_DIR, ".env.testnet"), { force: true });
   setEnv("PAID_AI_OPENROUTER_API_KEY", "");
   // Старая переменная больше не управляет моделью платного AI.
   setEnv("PAID_AI_OPENROUTER_MODEL", "test/old-env-model");
@@ -507,7 +543,9 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
   setEnv("GEMINI_API_KEY", "");
   setEnv("PAID_AI_OPENROUTER_API_KEY", "");
   setEnv("PAID_AI_OPENROUTER_MODEL", "");
+  const testnetEnvFile = path.join(TMP_DIR, ".env.testnet");
   fs.writeFileSync(ENV_FILE, "BOT_ENV=live\n");
+  fs.writeFileSync(testnetEnvFile, "BOT_ENV=testnet\n");
   fs.rmSync(SITE_FILE, { force: true });
 
   const express = (await import("express")).default;
@@ -691,6 +729,12 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     assert.equal(r.status, 200);
     assert.equal(r.body.freeAi.gemini.mask, "…1234");
     assert.ok(!r.text.includes(rawGemini));
+    // Ключ записан в оба окружения (live и testnet).
+    assert.match(fs.readFileSync(ENV_FILE, "utf8"), new RegExp(`^GEMINI_API_KEY=${rawGemini}$`, "m"));
+    assert.match(
+      fs.readFileSync(testnetEnvFile, "utf8"),
+      new RegExp(`^GEMINI_API_KEY=${rawGemini}$`, "m"),
+    );
 
     r = await request("/api/settings/ai/paid_model", {
       method: "PUT",
@@ -714,6 +758,8 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.freeAi.gemini.configured, false);
+    assert.match(fs.readFileSync(ENV_FILE, "utf8"), /^GEMINI_API_KEY=$/m);
+    assert.match(fs.readFileSync(testnetEnvFile, "utf8"), /^GEMINI_API_KEY=$/m);
 
     r = await request("/api/settings/mode", {
       method: "PUT",
@@ -745,6 +791,7 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(ENV_FILE, { force: true });
+    fs.rmSync(testnetEnvFile, { force: true });
     fs.rmSync(SITE_FILE, { force: true });
   }
 });

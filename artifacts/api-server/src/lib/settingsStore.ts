@@ -4,11 +4,15 @@ import path from "path";
 import { PROJECT_ROOT, BOT_ENV } from "../botPaths";
 
 /**
- * Настройки ключей в .env.live.
+ * Настройки ключей в .env.<BOT_ENV>.
  *
  * Файл смонтирован в контейнер как отдельный bind-mount, поэтому пишем его
  * на месте (без rename поверх файла — иначе EBUSY). Остальные строки и
  * комментарии сохраняются, значения в API всегда маскируются.
+ *
+ * AI-ключи (Gemini/Groq/OpenRouter free/paid) общие для live и testnet:
+ * сохраняем/удаляем их в обоих .env.* и читаем из файлов, чтобы второй
+ * контейнер видел изменение сразу, без перезапуска и без дублирования ключей.
  */
 
 export const AI_FIELD_ENV = {
@@ -22,12 +26,23 @@ export type AiSettingField = keyof typeof AI_FIELD_ENV;
 
 export const PAID_AI_DEFAULT_MODEL = "google/gemini-2.5-flash";
 
+/** Окружения, между которыми общие AI-ключи. */
+export const SHARED_AI_ENVS = ["live", "testnet"] as const;
+
+function envNameOf(env?: string): string {
+  return String(env || BOT_ENV).trim().toLowerCase() || BOT_ENV;
+}
+
 export function envFilePathForEnv(env: string): string {
-  const name = String(env || BOT_ENV).trim().toLowerCase() || BOT_ENV;
+  const name = envNameOf(env);
   const dir = String(process.env.SETTINGS_ENV_DIR || "").trim();
   if (dir) return path.join(dir, `.env.${name}`);
-  if (name === BOT_ENV && process.env.SETTINGS_ENV_FILE) {
-    return process.env.SETTINGS_ENV_FILE;
+  const explicitFile = String(process.env.SETTINGS_ENV_FILE || "").trim();
+  if (explicitFile) {
+    if (name === envNameOf(BOT_ENV)) return explicitFile;
+    // В тестах/изолированном запуске второй env-файл — сосед текущего,
+    // чтобы не трогать реальный .env.<другое окружение> в корне проекта.
+    return path.join(path.dirname(explicitFile), `.env.${name}`);
   }
   return path.join(PROJECT_ROOT, `.env.${name}`);
 }
@@ -52,7 +67,10 @@ function currentValue(envName: string): string {
   return String(process.env[envName] ?? "").trim();
 }
 
-export function readEnvFileValue(file: string, name: string): string {
+export function readEnvFileEntry(
+  file: string,
+  name: string,
+): { present: boolean; value: string } {
   try {
     const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
     for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -66,13 +84,17 @@ export function readEnvFileValue(file: string, name: string): string {
         ) {
           value = value.slice(1, -1);
         }
-        return value;
+        return { present: true, value };
       }
     }
   } catch {
     /* файла нет */
   }
-  return "";
+  return { present: false, value: "" };
+}
+
+export function readEnvFileValue(file: string, name: string): string {
+  return readEnvFileEntry(file, name).value;
 }
 
 function readEnvLines(file: string = envFilePath()): string[] {
@@ -134,10 +156,51 @@ export function updateEnvValues(updates: Record<string, string>): void {
 }
 
 export function updateEnvValuesForEnv(env: string, updates: Record<string, string>): void {
-  const name = String(env || BOT_ENV).trim().toLowerCase() || BOT_ENV;
+  const name = envNameOf(env);
   updateEnvFileValues(envFilePathForEnv(name), updates, {
-    updateProcessEnv: name === BOT_ENV,
+    updateProcessEnv: name === envNameOf(BOT_ENV),
   });
+}
+
+/**
+ * Сохраняет/очищает AI-переменную сразу в .env.live и .env.testnet.
+ * process.env обновляется только у текущего окружения; второй контейнер
+ * подхватит значение из файла при следующем чтении (см. sharedAiEnvValue).
+ * Отсутствующий файл другого окружения не создаём, чтобы не получить
+ * неполный .env.testnet без BOT_ENV/Binance-ключей.
+ */
+export function updateSharedAiEnvValue(envName: string, rawValue: string): void {
+  const updates = { [envName]: String(rawValue ?? "").trim() };
+  const current = envNameOf(BOT_ENV);
+  let currentUpdated = false;
+  for (const env of SHARED_AI_ENVS) {
+    const isCurrent = env === current;
+    const file = envFilePathForEnv(env);
+    if (!isCurrent && !fs.existsSync(file)) continue;
+    updateEnvFileValues(file, updates, { updateProcessEnv: isCurrent });
+    if (isCurrent) currentUpdated = true;
+  }
+  if (!currentUpdated) updateEnvValues(updates);
+}
+
+/**
+ * Значение AI-переменной из env-файлов (общих для live и testnet).
+ * Сначала текущее окружение, затем соседнее; пустое значение в файле
+ * считается удалением ключа и перекрывает устаревший process.env.
+ * process.env используется только если переменной нет ни в одном файле.
+ */
+export function sharedAiEnvValue(envName: string): string {
+  const current = envNameOf(BOT_ENV);
+  const order = [current, ...SHARED_AI_ENVS.filter((e) => e !== current)];
+  let sawEntry = false;
+  for (const env of order) {
+    const entry = readEnvFileEntry(envFilePathForEnv(env), envName);
+    if (!entry.present) continue;
+    sawEntry = true;
+    if (isRealValue(entry.value)) return entry.value.trim();
+  }
+  if (sawEntry) return "";
+  return currentValue(envName);
 }
 
 export interface MaskedField {
@@ -147,6 +210,12 @@ export interface MaskedField {
 
 export function maskedField(envName: string): MaskedField {
   const value = currentValue(envName);
+  const configured = isRealValue(value);
+  return { configured, mask: configured ? maskSecret(value) : null };
+}
+
+export function maskedSharedAiField(envName: string): MaskedField {
+  const value = sharedAiEnvValue(envName);
   const configured = isRealValue(value);
   return { configured, mask: configured ? maskSecret(value) : null };
 }
@@ -229,12 +298,12 @@ export function appSettingsView(): AppSettingsView {
     binance: current,
     binanceEnvs,
     freeAi: {
-      gemini: maskedField(AI_FIELD_ENV.gemini),
-      groq: maskedField(AI_FIELD_ENV.groq),
-      openrouter: maskedField(AI_FIELD_ENV.openrouter_free),
+      gemini: maskedSharedAiField(AI_FIELD_ENV.gemini),
+      groq: maskedSharedAiField(AI_FIELD_ENV.groq),
+      openrouter: maskedSharedAiField(AI_FIELD_ENV.openrouter_free),
     },
     paidAi: {
-      openrouterKey: maskedField(AI_FIELD_ENV.openrouter_paid),
+      openrouterKey: maskedSharedAiField(AI_FIELD_ENV.openrouter_paid),
       defaultModel: PAID_AI_DEFAULT_MODEL,
     },
   };
