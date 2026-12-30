@@ -925,6 +925,7 @@ function CandleChart({
   cancelPrice,
   fullscreen,
   svgOutRef,
+  onPriceDrag,
 }: {
   candles: MarketCandle[];
   slPrice?: number | null;
@@ -934,10 +935,29 @@ function CandleChart({
   cancelPrice?: number | null;
   fullscreen?: boolean;
   svgOutRef?: { current: SVGSVGElement | null };
+  onPriceDrag?: (kind: "sl" | "tp", price: number) => void;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoverYPos, setHoverYPos] = useState<number | null>(null);
+  const [dragKind, setDragKind] = useState<"sl" | "tp" | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  // Координата Y в системе координат SVG (viewBox) по клиентским y.
+  const clientYToSvgY = (clientY: number): number | null => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    try {
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return null;
+      const pt = svg.createSVGPoint();
+      pt.x = 0;
+      pt.y = clientY;
+      const local = pt.matrixTransform(ctm.inverse());
+      return local.y;
+    } catch {
+      return null;
+    }
+  };
 
   const visible = useMemo(() => candles.slice(-80), [candles]);
   const geom = useMemo(() => {
@@ -1127,17 +1147,30 @@ function CandleChart({
           viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
           preserveAspectRatio={fullscreen ? "none" : "xMidYMid meet"}
           className={fullscreen ? "h-full w-full touch-none select-none" : "h-auto w-full touch-none select-none"}
-          onPointerMove={(e) => updateHover(e.clientX, e.clientY)}
+          onPointerMove={(e) => {
+            if (dragKind != null && geom && onPriceDrag) {
+              const py = clientYToSvgY(e.clientY);
+              if (py != null) {
+                const price = geom.yMax - ((py - PRICE_TOP) / (PRICE_BOTTOM - PRICE_TOP)) * (geom.yMax - geom.yMin);
+                if (Number.isFinite(price) && price >= geom.yMin && price <= geom.yMax) {
+                  onPriceDrag(dragKind, price);
+                }
+              }
+            }
+            updateHover(e.clientX, e.clientY);
+          }}
           onPointerDown={(e) => {
             updateHover(e.clientX, e.clientY);
-            if (e.pointerType !== "mouse") {
-              try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-            }
+            try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
           }}
           onPointerUp={(e) => {
             if (e.pointerType !== "mouse") clearHover();
+            setDragKind(null);
           }}
-          onPointerCancel={clearHover}
+          onPointerCancel={() => {
+            clearHover();
+            setDragKind(null);
+          }}
           onPointerLeave={(e) => {
             if (e.pointerType === "mouse") clearHover();
           }}
@@ -1165,28 +1198,58 @@ function CandleChart({
             </g>
           ))}
           {slPrice != null && slPrice >= geom.yMin && slPrice <= geom.yMax && (
-            <line
-              data-ai-hide="preview-level"
-              x1={geom.plotL}
-              x2={geom.plotR}
-              y1={geom.y(slPrice)}
-              y2={geom.y(slPrice)}
-              stroke="#f87171"
-              strokeWidth={1}
-              strokeDasharray="4 4"
-            />
+            <>
+              <line
+                data-ai-hide="preview-level"
+                x1={geom.plotL}
+                x2={geom.plotR}
+                y1={geom.y(slPrice)}
+                y2={geom.y(slPrice)}
+                stroke="#f87171"
+                strokeWidth={1}
+                strokeDasharray="4 4"
+              />
+              <line
+                data-ai-hide="preview-level"
+                x1={geom.plotL}
+                x2={geom.plotR}
+                y1={geom.y(slPrice)}
+                y2={geom.y(slPrice)}
+                stroke="transparent"
+                strokeWidth={8}
+                style={{ cursor: "grab" }}
+                onPointerDown={() => {
+                  setDragKind("sl");
+                }}
+              />
+            </>
           )}
           {tpPrice != null && tpPrice >= geom.yMin && tpPrice <= geom.yMax && (
-            <line
-              data-ai-hide="preview-level"
-              x1={geom.plotL}
-              x2={geom.plotR}
-              y1={geom.y(tpPrice)}
-              y2={geom.y(tpPrice)}
-              stroke="#34d399"
-              strokeWidth={1}
-              strokeDasharray="4 4"
-            />
+            <>
+              <line
+                data-ai-hide="preview-level"
+                x1={geom.plotL}
+                x2={geom.plotR}
+                y1={geom.y(tpPrice)}
+                y2={geom.y(tpPrice)}
+                stroke="#34d399"
+                strokeWidth={1}
+                strokeDasharray="4 4"
+              />
+              <line
+                data-ai-hide="preview-level"
+                x1={geom.plotL}
+                x2={geom.plotR}
+                y1={geom.y(tpPrice)}
+                y2={geom.y(tpPrice)}
+                stroke="transparent"
+                strokeWidth={8}
+                style={{ cursor: "grab" }}
+                onPointerDown={() => {
+                  setDragKind("tp");
+                }}
+              />
+            </>
           )}
           {cancelPrice != null && cancelPrice >= geom.yMin && cancelPrice <= geom.yMax && (
             <line
@@ -1785,6 +1848,19 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   const priceBasis = orderType === "limit" ? limitNum : currentPrice;
   const limitCrossing = orderType === "limit" && limitNum != null && currentPrice != null
     && (side === "LONG" ? limitNum >= currentPrice : limitNum <= currentPrice);
+  // Перетаскивание пунктирной линии SL/TP на графике: цена из координаты Y
+  // переводится в процент SL/TP (от цены основы — лимита или текущей цены)
+  // и записывается в поля формы. Текущая цена — из live-цены, её линия не
+  // перетаскивается.
+  const handleChartPriceDrag = (kind: "sl" | "tp", price: number) => {
+    const basis = priceBasis;
+    if (basis == null || !(basis > 0)) return;
+    const pct = kind === "sl"
+      ? (side === "LONG" ? (1 - price / basis) * 100 : (price / basis - 1) * 100)
+      : (side === "LONG" ? (price / basis - 1) * 100 : (1 - price / basis) * 100);
+    if (!Number.isFinite(pct) || pct <= 0 || pct >= 100) return;
+    if (kind === "sl") setSlPct(String(pct)); else setTpPct(String(pct));
+  };
   const lossUsd = volumeNum != null && slNum != null ? (volumeNum * slNum) / 100 : null;
   const profitUsd = volumeNum != null && tpNum != null ? (volumeNum * tpNum) / 100 : null;
   // Предпросмотр уровней по форме (для полей ввода и когда позиции нет).
@@ -2423,6 +2499,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
             cancelPrice={chartCancelPrice}
             fullscreen={chartFullscreen}
             svgOutRef={aiChartRef}
+            onPriceDrag={handleChartPriceDrag}
           />
         </>
       )}
