@@ -60,6 +60,8 @@ export interface StoredLicense {
 export interface LicenseStatus {
   edition: Edition;
   hostedSite: boolean;
+  /** Демо PRO на testnet: без лицензии, деньги ненастоящие. */
+  demo?: boolean;
   status: LicenseState;
   licensed: boolean;
   canStartNewEntries: boolean;
@@ -381,6 +383,20 @@ function evaluatePro(): LicenseStatus {
 export function licenseStatus(): LicenseStatus {
   if (SITE_ADMIN_MODE) {
     return getSiteMode() === "pro" ? hostedProStatus() : freeStatus(true);
+  }
+  // Клиентский testnet: все функции PRO открыты для пробы. Требуются оба
+  // признака, чтобы демо никогда не включилось на реальном счёте.
+  if (
+    process.env.BOT_ENV === "testnet" &&
+    process.env.BINANCE_TESTNET === "true"
+  ) {
+    return {
+      ...hostedProStatus(),
+      hostedSite: false,
+      demo: true,
+      manageUrl: MANAGE_URL,
+      message: "ДЕМО PRO (testnet): 66 пар и автоматический ИИ. На реальном счёте — по лицензии.",
+    };
   }
   // В клиентских сборках (free и paid) действует единая логика: активная
   // лицензия — PRO, иначе FREE (1 пара, ручной ИИ, ручные заявки).

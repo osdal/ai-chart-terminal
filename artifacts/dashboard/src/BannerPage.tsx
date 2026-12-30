@@ -293,7 +293,8 @@ export default function BannerPage() {
     snapshot.mode.edition === "pro" &&
     snapshot.mode.status === "active" &&
     snapshot.mode.licensed &&
-    snapshot.mode.canStartNewEntries;
+    snapshot.mode.canStartNewEntries &&
+    !(snapshot.mode as { demo?: boolean }).demo;
   const expired =
     !!snapshot &&
     snapshot.mode.edition === "pro" &&

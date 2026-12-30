@@ -92,7 +92,7 @@ export function aiQuotaForLicense(lic: LicenseStatus): AiQuotaInfo {
     return { automaticAvailable: false, unlimited: false, limit: 0, used: 0, remaining: 0 };
   }
   // Владельческий сайт в PRO-режиме: донатов/лицензии нет — free-AI без квоты.
-  if (lic.hostedSite) return unlimitedQuota();
+  if (lic.hostedSite || lic.demo) return unlimitedQuota();
 
   const limit =
     Math.max(0, Math.trunc(Number(lic.paidDaysTotal) || 0)) * FREE_AI_USES_PER_DOLLAR;

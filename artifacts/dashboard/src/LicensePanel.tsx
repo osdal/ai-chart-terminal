@@ -145,6 +145,16 @@ export default function LicensePanel({
     }
   };
 
+  if ((license as { demo?: boolean }).demo) {
+    return (
+      <Card className="border border-[#2b3440] bg-[#161b22]">
+        <CardContent className="p-4 text-sm text-[#f0b90b]">
+          {license.message} <a className="underline" href={license.manageUrl} target="_blank" rel="noreferrer">Получить PRO</a>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (!isPro) {
     return (
       <Card className="border border-[#2b3440] bg-[#161b22]">
