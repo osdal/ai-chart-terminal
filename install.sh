@@ -40,6 +40,77 @@ fi
 set -euo pipefail
 
 cd "$(dirname "$0")"
+APP_DIR="$(pwd -P)"
+
+# Ярлык на рабочем столе создаётся/обновляется при каждой установке, чтобы
+# после переустановки в другую папку он указывал на актуальный start.bat/start.sh.
+update_desktop_shortcut() {
+  case "$(uname -s 2>/dev/null || true)" in
+    MINGW*|MSYS*|CYGWIN*)
+      command -v powershell.exe >/dev/null 2>&1 || return 0
+      local app_win="$APP_DIR"
+      if command -v cygpath >/dev/null 2>&1; then
+        app_win="$(cygpath -w "$APP_DIR")"
+      fi
+      AI_CHART_APP_DIR="$app_win" powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '
+$ErrorActionPreference = "Stop"
+$app = $env:AI_CHART_APP_DIR
+$target = Join-Path $app "start.bat"
+if (-not (Test-Path -LiteralPath $target)) { throw "start.bat not found: $target" }
+$desktop = [Environment]::GetFolderPath("Desktop")
+if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = Join-Path $env:USERPROFILE "Desktop" }
+if (-not (Test-Path -LiteralPath $desktop)) { New-Item -ItemType Directory -Force -Path $desktop | Out-Null }
+$lnk = Join-Path $desktop "AI Chart Terminal.lnk"
+if (Test-Path -LiteralPath $lnk) { Remove-Item -Force -LiteralPath $lnk -ErrorAction SilentlyContinue }
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$s.TargetPath = $target
+$s.WorkingDirectory = $app
+$s.Description = "AI Chart Terminal"
+$s.Save()
+' >/dev/null 2>&1 || { echo "ВНИМАНИЕ: не удалось обновить ярлык на рабочем столе."; return 0; }
+      echo "Ярлык на рабочем столе обновлён: $APP_DIR\\start.bat"
+      return 0
+      ;;
+    Linux*)
+      local desktop=""
+      if command -v xdg-user-dir >/dev/null 2>&1; then
+        desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+      fi
+      if [ -z "$desktop" ] || [ ! -d "$desktop" ]; then
+        for d in "$HOME/Desktop" "$HOME/Рабочий стол"; do
+          if [ -d "$d" ]; then desktop="$d"; break; fi
+        done
+      fi
+      [ -n "$desktop" ] && [ -d "$desktop" ] || return 0
+      python3 - "$desktop" "$APP_DIR" <<'PY' || { echo "ВНИМАНИЕ: не удалось обновить ярлык на рабочем столе."; return 0; }
+import os, sys
+desktop, app_dir = sys.argv[1], sys.argv[2]
+path = os.path.join(desktop, "AI Chart Terminal.desktop")
+exec_dir = app_dir.replace("%", "%%").replace('"', '\\"')
+content = (
+    "[Desktop Entry]\n"
+    "Type=Application\n"
+    "Version=1.0\n"
+    "Name=AI Chart Terminal\n"
+    "Comment=Trading AI Bot — локальный терминал\n"
+    f'Exec=bash "{exec_dir}/start.sh"\n'
+    f"Path={app_dir}\n"
+    "Terminal=true\n"
+    "Icon=utilities-terminal\n"
+    "Categories=Finance;\n"
+)
+with open(path, "w", encoding="utf-8") as f:
+    f.write(content)
+os.chmod(path, 0o755)
+PY
+      if command -v gio >/dev/null 2>&1; then
+        gio set "$desktop/AI Chart Terminal.desktop" metadata::trusted true >/dev/null 2>&1 || true
+      fi
+      echo "Ярлык на рабочем столе обновлён: $desktop/AI Chart Terminal.desktop -> $APP_DIR/start.sh"
+      return 0
+      ;;
+  esac
+}
 
 EDITION="free"
 if grep -qE 'APP_EDITION.*"pro"' artifacts/api-server/src/edition.ts 2>/dev/null; then
@@ -244,6 +315,8 @@ if [ -f update_agent.py ]; then
   echo "Запуск агента обновлений (logs/update_agent.log)..."
   nohup python3 update_agent.py >/dev/null 2>&1 &
 fi
+
+update_desktop_shortcut
 
 echo ""
 echo "=== Готово ==="
