@@ -23,6 +23,7 @@ import {
   registrationSetStatus,
   registrationStats,
   registrationSetGift,
+  registrationSetGiftPayment,
   registrationSettings,
   registrationUnbindLicense,
   registrationUsers,
@@ -86,6 +87,7 @@ export default function UsersPage() {
   const [messageType, setMessageType] = useState<"ok" | "err">("ok");
 
   const grantBusy = new Set<number>();
+  const giftPayBusy = new Set<number>();
   const unbindBusy = new Set<number>();
   const deleteBusy = new Set<number>();
   const statusBusy = new Set<number>();
@@ -264,6 +266,29 @@ export default function UsersPage() {
       showNotice(errorMessage(e), "err");
     } finally {
       grantBusy.delete(u.id);
+    }
+  };
+
+  const setGiftPayment = async (u: RegisteredUser, amountInput: string) => {
+    const trimmed = amountInput.trim();
+    const amount = Number(trimmed);
+    if (!trimmed || !Number.isInteger(amount) || amount < 0 || amount > 3650) {
+      showNotice("Укажите целое число долларов от 0 до 3650 (0 — снять подарок).", "err");
+      return;
+    }
+    giftPayBusy.add(u.id);
+    try {
+      const res = await registrationSetGiftPayment(u.id, amount, "Подарок из /users");
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? res.user : x)));
+      showNotice(
+        amount > 0
+          ? `Назначена подаренная оплата: $${amount} (${amount} дн.).`
+          : "Подаренная оплата снята."
+      );
+    } catch (e) {
+      showNotice(errorMessage(e), "err");
+    } finally {
+      giftPayBusy.delete(u.id);
     }
   };
 
@@ -694,7 +719,13 @@ export default function UsersPage() {
                                     ? `активно до ${fmtKyiv(lic.paid_until)} (${lic.days_left} дн.)`
                                     : "не активно"}
                                 </div>
-                                <div className="flex items-center gap-1 mt-1">
+                                {((lic.gift_usd ?? 0) > 0 || (lic.paid_days_total ?? 0) > 0) && (
+                                  <div className="text-[10px] text-[#8b949e]">
+                                    Оплачено: ${lic.paid_days_total ?? 0}
+                                    {(lic.gift_usd ?? 0) > 0 ? ` · подарок: $${lic.gift_usd}` : ""}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1 mt-1">
                                   <Button
                                     size="sm"
                                     disabled={grantBusy.has(u.id)}
@@ -707,6 +738,24 @@ export default function UsersPage() {
                                   >
                                     {grantBusy.has(u.id) ? "…" : "Выдать PRO"}
                                   </Button>
+                                  {u.telegram_id != null && (
+                                    <Button
+                                      size="sm"
+                                      disabled={giftPayBusy.has(u.id)}
+                                      title="Назначить подаренную оплату в USD (1 USD = 1 день); 0 — снять"
+                                      onClick={() => {
+                                        const current = String(lic?.gift_usd ?? 0);
+                                        const amount = window.prompt(
+                                          "Назначить подаренную оплату в USD (1 USD = 1 день; 0 — снять):",
+                                          lic?.gift_usd ? current : "30"
+                                        );
+                                        if (amount !== null) void setGiftPayment(u, amount);
+                                      }}
+                                      className="border border-[#2b3440] text-[10px] px-2 py-0.5 text-[#c9d1d9] hover:bg-[#21262d]"
+                                    >
+                                      {giftPayBusy.has(u.id) ? "…" : "Назначить оплату, $"}
+                                    </Button>
+                                  )}
                                   {canUnbind && (
                                     <Button
                                       size="sm"
@@ -720,7 +769,26 @@ export default function UsersPage() {
                                 </div>
                               </div>
                             ) : (
-                              <div className="text-[10px] text-[#6e7681]">нет лицензии</div>
+                              <div className="space-y-1">
+                                <div className="text-[10px] text-[#6e7681]">нет лицензии</div>
+                                {u.telegram_id != null && (
+                                  <Button
+                                    size="sm"
+                                    disabled={giftPayBusy.has(u.id)}
+                                    title="Назначить подаренную оплату в USD (1 USD = 1 день); 0 — снять"
+                                    onClick={() => {
+                                      const amount = window.prompt(
+                                        "Назначить подаренную оплату в USD (1 USD = 1 день; 0 — снять):",
+                                        "30"
+                                      );
+                                      if (amount !== null) void setGiftPayment(u, amount);
+                                    }}
+                                    className="border border-[#2b3440] text-[10px] px-2 py-0.5 text-[#c9d1d9] hover:bg-[#21262d]"
+                                  >
+                                    {giftPayBusy.has(u.id) ? "…" : "Назначить оплату, $"}
+                                  </Button>
+                                )}
+                              </div>
                             )}
                           </TableCell>
                           <TableCell className="px-4 text-right">
@@ -745,8 +813,10 @@ export default function UsersPage() {
         </Card>
 
         <p className="text-[11px] text-[#6e7681]">
-          Примечание: выдача/отвязка лицензии работает через PRO-биллинг. Удаление пользователя удаляет его
-          платформенный счёт (при наличии ботов удаление заблокировано).
+          Примечание: выдача/отвязка лицензии и назначение подаренной оплаты работают через PRO-биллинг.
+          «Назначить оплату, $» задаёт подаренную сумму (1 USD = 1 день): она продлевает лицензию, учитывается
+          в квоте AI и лимите баннеров, а обычные оплаты пользователя добавляются сверху. 0 снимает подарок.
+          Удаление пользователя удаляет его платформенный счёт (при наличии ботов удаление заблокировано).
         </p>
       </div>
     </div>

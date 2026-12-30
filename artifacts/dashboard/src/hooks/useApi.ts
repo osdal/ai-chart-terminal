@@ -838,6 +838,8 @@ export interface RegistrationLicense {
   paid_until: string | null;
   active: boolean;
   days_left: number;
+  gift_usd: number;
+  paid_days_total: number;
   active_installation_id: string | null;
   installation_bound: boolean;
   installations: RegistrationLicenseInstallation[];
@@ -924,6 +926,20 @@ export async function registrationGrantLicense(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ days, note }),
+    timeoutMs: 20000,
+  });
+}
+
+/** Назначить подаренную оплату в USD (1 USD = 1 день) конкретному пользователю (админ). 0 — снять подарок. */
+export async function registrationSetGiftPayment(
+  id: number,
+  amountUsd: number,
+  note = "",
+): Promise<{ ok: boolean; user: RegisteredUser; license: RegistrationLicense }> {
+  return apiFetch(`${REG_API}/users/${id}/license/gift`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ amount_usd: amountUsd, note }),
     timeoutMs: 20000,
   });
 }
