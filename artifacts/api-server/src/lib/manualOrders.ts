@@ -52,6 +52,39 @@ export async function cancelPendingManualOrders(note = "cancelled"): Promise<num
 }
 
 /**
+ * Отменяет ручные заявки конкретного символа при остановке/Kill/удалении
+ * бота: pending сразу cancelled, claimed получает cancel_requested=1 (бот
+ * снимет биржевой лимит и зафиксирует cancelled; если процесс уже убит,
+ * периодическая сверка снимет остаток ордера на бирже).
+ */
+export async function cancelManualOrdersForSymbol(
+  symbol: string,
+  note = "cancelled: bot stopped",
+): Promise<{ pending: number; claimed: number }> {
+  await ensureManualOrdersTable();
+  const upper = String(symbol || "").trim().toUpperCase();
+  if (!upper) return { pending: 0, claimed: 0 };
+  const now = new Date().toISOString();
+  const pendingRes = await db.run(sql`
+    UPDATE manual_orders
+       SET status = 'cancelled',
+           note = COALESCE(note, ${note}),
+           processed_at = ${now}
+     WHERE symbol = ${upper} AND status = 'pending'
+  `);
+  const claimedRes = await db.run(sql`
+    UPDATE manual_orders
+       SET cancel_requested = 1,
+           note = COALESCE(note, ${note})
+     WHERE symbol = ${upper} AND status = 'claimed' AND cancel_requested = 0
+  `);
+  return {
+    pending: Number((pendingRes as { rowsAffected?: number }).rowsAffected ?? 0),
+    claimed: Number((claimedRes as { rowsAffected?: number }).rowsAffected ?? 0),
+  };
+}
+
+/**
  * TTL ручных заявок (env MANUAL_ORDER_TTL_SEC — секунды; 0 или отсутствие
  * — выключено). Один и тот же источник, что и в sweepManualOrders ниже.
  */

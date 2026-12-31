@@ -41,6 +41,9 @@ class DbReporter:
         self.symbol = symbol
         self.log = logger
         self._session: Optional["aiohttp.ClientSession"] = None
+        # True: при остановке оставить bots.position (открытая live-позиция
+        # остаётся на бирже под TP/backstop и должна быть видна в дашборде).
+        self.preserve_position_on_stop: bool = False
 
     async def _get_session(self):
         if not HAS_AIOHTTP:
@@ -74,7 +77,10 @@ class DbReporter:
         await self._patch({"position": position_dict})
 
     async def report_stopped(self) -> None:
-        await self._patch({"is_running": False, "position": None})
+        payload = {"is_running": False}
+        if not getattr(self, "preserve_position_on_stop", False):
+            payload["position"] = None
+        await self._patch(payload)
 
     async def report_stop_reason(self, reason: Optional[str]) -> None:
         """Фиксирует причину самоостановки бота (напр. watchdog) для дашборда.

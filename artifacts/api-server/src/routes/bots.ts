@@ -15,7 +15,6 @@ import {
   botKeyOf,
   configPath,
   configPathForBot,
-  statePath,
   statePathForBot,
   lockPrefix,
 } from "../botPaths";
@@ -23,6 +22,7 @@ import { loadClientCredentials } from "../lib/keystore";
 import { licenseBlockMessage, licenseStatus } from "../lib/license";
 import { runtimeEnvOverrides, runtimeSettingBool } from "../lib/botSettings";
 import { addDesiredBot, clearDesiredBots, removeDesiredBot } from "../lib/desiredBots";
+import { cancelManualOrdersForSymbol } from "../lib/manualOrders";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -704,8 +704,19 @@ export async function requestSoftStop(
   const [bot] = await db.select().from(botsTable).where(eq(botsTable.symbol, upper));
   if (!bot) return { ok: false, message: "Bot not found", pid: null };
 
+  // Остановка отключает новые входы: pending-заявки сразу отменяем, а занятые
+  // claimed помечаем cancel_requested — бот снимет биржевой лимит и закроет
+  // заявку (если процесс уже мёртв, это сделает периодическая сверка).
+  try {
+    await cancelManualOrdersForSymbol(upper, "cancelled: bot stop requested");
+  } catch (e) {
+    console.warn(`[stop] ${upper}: manual orders cancel failed: ${String(e)}`);
+  }
+
   const proc = botProcesses.get(upper);
-  const pid = proc && !proc.killed ? proc.pid : await findBotPid(upper, bot.bot_key);
+  const pid = proc && proc.exitCode === null && proc.signalCode === null
+    ? proc.pid
+    : await findBotPid(upper, bot.bot_key);
   desiredRunning.delete(upper);
   removeDesiredBot(upper);
   if (!pid) {
@@ -713,7 +724,6 @@ export async function requestSoftStop(
       .set({
         is_running: false,
         stop_requested: false,
-        position: null,
         stop_source: source,
         updated_at: new Date().toISOString(),
       })
@@ -929,44 +939,107 @@ export async function restartRunningBots(): Promise<{
   return { restarted, failed, stopped: symbols };
 }
 
-export async function stopAllBotProcesses(): Promise<string[]> {
-  const stoppedBots: string[] = [];
+function stopGraceMs(): number {
+  const raw = Number(process.env.BOT_STOP_GRACE_MS ?? process.env.STOP_ALL_GRACE_MS ?? "8000");
+  return Number.isFinite(raw) && raw >= 0 ? Math.min(30_000, raw) : 8_000;
+}
 
-  // 1. Kill bots we spawned and track (dashboard-managed).
-  for (const [symbol, proc] of botProcesses) {
-    if (!proc.killed) {
-      proc.kill();
-      stoppedBots.push(symbol);
+function waitProcExit(proc: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      proc.off("exit", onExit);
+      resolve(value);
+    };
+    const onExit = () => finish(true);
+    const timer = setTimeout(
+      () => finish(proc.exitCode !== null || proc.signalCode !== null),
+      Math.max(0, timeoutMs),
+    );
+    proc.once("exit", onExit);
+  });
+}
+
+function signalProc(proc: ChildProcess, signal: "SIGTERM" | "SIGKILL"): void {
+  try {
+    if (process.platform === "win32") proc.kill();
+    else proc.kill(signal);
+  } catch { /* ignore */ }
+}
+
+export async function stopAllBotProcesses(): Promise<string[]> {
+  const stoppedSet = new Set<string>();
+  const tracked = Array.from(botProcesses.entries());
+
+  // 1. SIGTERM всем: и отслеживаемым процессам, и «осиротевшим» (например,
+  //    после рестарта API). Боту нужно время, чтобы досоздать биржевую защиту
+  //    открытой позиции и сохранить state.
+  for (const [symbol, proc] of tracked) {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      signalProc(proc, "SIGTERM");
+      stoppedSet.add(symbol);
     }
+  }
+  const initialStray = await findAllBotPids();
+  for (const [symbol, pid] of initialStray) {
+    const trackedProc = tracked.find(([, p]) => p.pid === pid)?.[1];
+    if (trackedProc) continue;
+    try {
+      if (process.platform === "win32") {
+        await execAsync(`taskkill /PID ${pid} /F`, { windowsHide: true });
+      } else {
+        process.kill(pid, "SIGTERM");
+      }
+      stoppedSet.add(symbol);
+    } catch { /* already gone */ }
   }
   botProcesses.clear();
   desiredRunning.clear();
   clearDesiredBots();
 
-  // 2. Kill any stray bot processes (not tracked) by their config file,
-  //    but ONLY python bot processes — never a global taskkill of all python
-  //    (that can kill the API/dashboard dev chain on Windows).
-  //    Один вызов PowerShell забирает PID всех ботов, дальше убиваем параллельно.
+  // 2. Ждём graceful shutdown до grace-таймаута, затем добиваем SIGKILL.
+  const graceMs = stopGraceMs();
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline) {
+    const trackedAlive = tracked.some(
+      ([, proc]) => proc.exitCode === null && proc.signalCode === null,
+    );
+    if (!trackedAlive) {
+      const strays = await findAllBotPids();
+      if (strays.size === 0) break;
+    }
+    await new Promise((r) => setTimeout(r, Math.min(400, Math.max(0, deadline - Date.now()))));
+  }
+
+  for (const [, proc] of tracked) {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      signalProc(proc, "SIGKILL");
+    }
+  }
   const strayPids = await findAllBotPids();
   await Promise.all(Array.from(strayPids.entries()).map(async ([symbol, pid]) => {
-    const existed = botProcesses.get(symbol);
     try {
       if (process.platform === "win32") {
         await execAsync(`taskkill /PID ${pid} /F`, { windowsHide: true });
       } else {
         process.kill(pid, "SIGKILL");
       }
-      if (!existed && !stoppedBots.includes(symbol)) stoppedBots.push(symbol);
+      stoppedSet.add(symbol);
     } catch { /* already gone */ }
   }));
 
-  // 3. Clear lock files (after stopping bots).
+  // 3. Clear lock files (after stopping bots). State-файлы НЕ удаляем: по ним
+  //    открытая позиция восстанавливается при следующем старте/сверке.
   const lockFiles = fs.readdirSync(BOT_DIR).filter(f => f.startsWith(lockPrefix()));
   for (const lockFile of lockFiles) {
     try { fs.unlinkSync(path.join(BOT_DIR, lockFile)); } catch { /* ignore */ }
   }
 
-  return stoppedBots;
+  return Array.from(stoppedSet);
 }
 
 router.post("/stop-all", async (_req, res) => {  try {
@@ -1005,7 +1078,8 @@ router.post("/:symbol/stop", async (req, res) => {
 });
 
 // Жёсткое убийство процесса (экстренная кнопка Kill). Позиция/ордера на бирже
-// остаются как есть — закрывать их нужно через kill-switch / вручную.
+// остаются как есть — бот при SIGTERM успевает досоздать биржевую защиту
+// (TP/backstop) и сохранить state; ручные заявки символа отменяются.
 router.post("/:symbol/kill", async (req, res) => {
   try {
     const symbol = req.params.symbol.toUpperCase();
@@ -1015,28 +1089,28 @@ router.post("/:symbol/kill", async (req, res) => {
       .where(eq(botsTable.symbol, symbol))
       .limit(1);
 
+    try {
+      await cancelManualOrdersForSymbol(symbol, "cancelled: bot killed");
+    } catch (e) {
+      console.warn(`[kill] ${symbol}: manual orders cancel failed: ${String(e)}`);
+    }
+
     const proc = botProcesses.get(symbol);
     if (proc) {
-      if (!proc.killed) {
-        if (process.platform === "win32") {
-          proc.kill();
-        } else {
-          proc.kill("SIGTERM");
-        }
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        if (!proc.killed) {
-          if (process.platform === "win32") {
-            proc.kill();
-          } else {
-            proc.kill("SIGKILL");
-          }
+      if (proc.exitCode === null && proc.signalCode === null) {
+        signalProc(proc, "SIGTERM");
+        await waitProcExit(proc, stopGraceMs());
+        if (proc.exitCode === null && proc.signalCode === null) {
+          signalProc(proc, "SIGKILL");
+          await waitProcExit(proc, 1000);
         }
       }
       botProcesses.delete(symbol);
     }
+    botPidCache = null;
 
     const pid = await findBotPid(symbol, botKeyRow?.bot_key);
-    if (pid) {
+    if (pid && (!proc || pid !== proc.pid)) {
       await killPid(pid);
     }
 
@@ -1064,7 +1138,6 @@ router.post("/:symbol/kill", async (req, res) => {
     await db.update(botsTable)
       .set({
         is_running: false,
-        position: null,
         stop_requested: false,
         stop_source: "manual",
         updated_at: new Date().toISOString(),
@@ -1081,13 +1154,34 @@ router.delete("/:symbol", async (req, res) => {
     const symbol = req.params.symbol.toUpperCase();
     const [bot] = await db.select().from(botsTable).where(eq(botsTable.symbol, symbol));
     if (!bot) return res.status(404).json({ error: "Bot not found" });
-    
-    // Stop if running
+
+    try {
+      await cancelManualOrdersForSymbol(symbol, "cancelled: bot deleted");
+    } catch (e) {
+      console.warn(`[delete] ${symbol}: manual orders cancel failed: ${String(e)}`);
+    }
+
+    // Stop if running: даём боту SIGTERM-grace, чтобы он успел защитить
+    // открытую позицию и сохранить state перед удалением записи.
     const proc = botProcesses.get(symbol);
-    if (proc && !proc.killed) { proc.kill(); }
-    botProcesses.delete(symbol);
+    if (proc) {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        signalProc(proc, "SIGTERM");
+        await waitProcExit(proc, stopGraceMs());
+        if (proc.exitCode === null && proc.signalCode === null) {
+          signalProc(proc, "SIGKILL");
+        }
+      }
+      botProcesses.delete(symbol);
+    }
+    botPidCache = null;
+    const pid = await findBotPid(symbol, bot.bot_key);
+    if (pid && (!proc || pid !== proc.pid)) {
+      await killPid(pid);
+    }
     desiredRunning.delete(symbol);
-    
+    removeDesiredBot(symbol);
+
     await db.delete(botsTable).where(eq(botsTable.symbol, symbol));
     res.json({ success: true, message: `Bot ${symbol} deleted` });
   } catch (e) { res.status(500).json({ error: String(e) }); }
@@ -1179,19 +1273,15 @@ export async function stopAllBots(): Promise<void> {
     ? Math.min(30_000, rawGraceMs)
     : 8_000;
   await new Promise(resolve => setTimeout(resolve, graceMs));
-  // Force kill any survivors and clean up state files
+  // Force kill any survivors. State-файлы НЕ удаляем: по ним восстанавливается
+  // открытая позиция; позицию в БД тоже не обнуляем — её сверит idle-reconcile.
   for (const symbol of symbols) {
     const proc = botProcesses.get(symbol);
-    if (proc && !proc.killed) {
-      if (process.platform === "win32") {
-        proc.kill();
-      } else {
-        proc.kill("SIGKILL");
-      }
+    if (proc && proc.exitCode === null && proc.signalCode === null) {
+      signalProc(proc, "SIGKILL");
     }
-    const stateFile = statePath(symbol);
-    try { if (fs.existsSync(stateFile)) fs.unlinkSync(stateFile); } catch {}
   }
+  botPidCache = null;
   const configFiles = fs.readdirSync(BOT_CONFIG_DIR).filter((f: string) => /^config_\w+\.yaml$/.test(f));
   for (const file of configFiles) {
     const symbol = file.replace("config_", "").replace(".yaml", "").toUpperCase() + "USDT";
@@ -1200,7 +1290,7 @@ export async function stopAllBots(): Promise<void> {
       try { if (process.platform === "win32") { await execAsync(`taskkill /PID ${pid} /F`, { windowsHide: true }); } else { process.kill(pid, "SIGKILL"); } } catch {}
     }
   }
-  await db.update(botsTable).set({ is_running: false, position: null, updated_at: new Date().toISOString() });
+  await db.update(botsTable).set({ is_running: false, updated_at: new Date().toISOString() });
 }
 
 export default router;

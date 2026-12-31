@@ -38,7 +38,11 @@ import {
   tryFindAllBotPids,
 } from "./routes/bots";
 import { configPath, assertEnvMatchesExchange, BOT_DIR, botKeyOf, lockPrefix } from "./botPaths";
-import { reconcileClaimedLimitOrders, reconcileExchangeOnStartup } from "./lib/exchangeReconcile";
+import {
+  reconcileExchangeOnStartup,
+  reconcileIdleSymbols,
+  reconcileManualOrders,
+} from "./lib/exchangeReconcile";
 import { addDesiredBot, readDesiredBots, removeDesiredBot } from "./lib/desiredBots";
 import { checkDailyLossLimit, checkDayRollover } from "./routes/live";
 import { syncBinanceTime } from "./grid-orders-lib";
@@ -290,9 +294,65 @@ async function startup(): Promise<void> {
         }
       }
     })();
-    // Зависшие claimed-лимитные ручные заявки (ордер уже исполнился/отменён).
-    setTimeout(() => { void reconcileClaimedLimitOrders(); }, 20_000);
-    setInterval(() => { void reconcileClaimedLimitOrders(); }, 60_000);
+    // Периодическая сверка: ручные заявки (включая зависшие при выключенном
+    // боте) и простаивающие символы (фантомные сделки/позиции + биржевая
+    // защита открытой позиции при выключенном боте).
+    const rawReconcileSec = Number(process.env.EXCHANGE_RECONCILE_SEC ?? "60");
+    const reconcileSec = Number.isFinite(rawReconcileSec) && rawReconcileSec >= 10
+      ? rawReconcileSec
+      : 60;
+    const runPeriodicReconcile = async () => {
+      try {
+        const manual = await reconcileManualOrders();
+        if (manual.updated.length > 0 || manual.errors.length > 0) {
+          logger.info(
+            { updated: manual.updated, errors: manual.errors.length },
+            "[reconcile] periodic manual orders reconcile finished",
+          );
+        }
+      } catch (e) {
+        logger.warn({ err: e }, "[reconcile] periodic manual orders reconcile failed");
+      }
+      try {
+        const idle = await reconcileIdleSymbols();
+        if (
+          idle.closedTradeIds.length > 0
+          || idle.restoredTradeIds.length > 0
+          || idle.clearedBots.length > 0
+          || idle.removedStateFiles.length > 0
+          || idle.protection.some((p) => p.placedTp || p.placedBackstop)
+          || idle.errors.length > 0
+        ) {
+          logger.info(
+            {
+              closedTrades: idle.closedTradeIds,
+              restoredTrades: idle.restoredTradeIds,
+              clearedBots: idle.clearedBots,
+              removedStates: idle.removedStateFiles.length,
+              protection: idle.protection.filter((p) => p.placedTp || p.placedBackstop || p.errors.length > 0),
+              errors: idle.errors.length,
+              skipped: idle.skipped,
+            },
+            "[reconcile] periodic idle symbols reconcile finished",
+          );
+        }
+      } catch (e) {
+        logger.warn({ err: e }, "[reconcile] periodic idle symbols reconcile failed");
+      }
+    };
+    let periodicReconcileBusy = false;
+    const schedulePeriodicReconcile = () => {
+      if (periodicReconcileBusy) return;
+      periodicReconcileBusy = true;
+      void runPeriodicReconcile().finally(() => {
+        periodicReconcileBusy = false;
+      });
+    };
+    setTimeout(schedulePeriodicReconcile, 20_000);
+    const periodicReconcileTimer = setInterval(schedulePeriodicReconcile, reconcileSec * 1000);
+    if (typeof (periodicReconcileTimer as { unref?: () => void }).unref === "function") {
+      (periodicReconcileTimer as { unref?: () => void }).unref?.();
+    }
   });
 }
 void startup();

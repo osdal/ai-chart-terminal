@@ -2117,6 +2117,18 @@ export default function Dashboard() {
       return;
     }
     const starting = !bot.is_running;
+    const hasOpenPos = !!bot.position && Number(bot.position.remaining_qty || 0) > 0;
+    if (!starting && hasOpenPos) {
+      const dir = bot.position?.direction === "SHORT" ? "SHORT" : "LONG";
+      const qty = Number(bot.position?.remaining_qty || 0);
+      if (!confirm(
+        `Остановить ${bot.symbol} с открытой позицией ${dir} (${qty})?\n\n` +
+        "Бот перестанет открывать новые входы и доведёт позицию по своей логике до закрытия (TP/SL).\n" +
+        "На бирже позиция останется под биржевыми TP/SL/backstop — даже если бот или приложение " +
+        "будут выключены, позиция не останется незащищённой.\n\n" +
+        "Неисполненные ручные заявки по этой паре будут отменены."
+      )) return;
+    }
     setToggling(bot.symbol);
     setNotice(null);
     try {
@@ -2164,9 +2176,14 @@ export default function Dashboard() {
   };
 
   const handleKill = async (bot: Bot) => {
+    const hasOpenPos = !!bot.position && Number(bot.position.remaining_qty || 0) > 0;
     if (!confirm(
       `Жёстко убить процесс ${bot.symbol}?\n\n` +
-      `Позиция и ордера на бирже останутся — управляй ими вручную или через kill-switch.`
+      (hasOpenPos
+        ? "Открытая позиция останется на бирже. Перед выходом бот досоздаст/сохранит биржевые TP и STOP_MARKET backstop, " +
+          "но управлять позицией (TP1/TP2/reverse) он больше не будет — следи за ней вручную или через kill-switch.\n\n"
+        : "Позиция и ордера на бирже останутся — управляй ими вручную или через kill-switch.\n\n") +
+      "Неисполненные ручные заявки по этой паре будут отменены."
     )) return;
     if (toggling) return;
     setToggling(bot.symbol);
@@ -2467,7 +2484,15 @@ export default function Dashboard() {
   };
 
   const handleDeleteBot = async (symbol: string) => {
-    if (!confirm("Delete " + symbol + " permanently?")) return;
+    const target = bots.find((b) => b.symbol === symbol);
+    const hasOpenPos = !!target?.position && Number(target.position.remaining_qty || 0) > 0;
+    if (!confirm(
+      "Delete " + symbol + " permanently?" +
+      (hasOpenPos
+        ? "\n\nУ бота открыта позиция: она останется на бирже под биржевыми TP/SL/backstop. " +
+          "Неисполненные ручные заявки по паре будут отменены."
+        : "")
+    )) return;
     try {
       await deleteBot(symbol);
       const freshBots = await fetchBots();

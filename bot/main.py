@@ -5245,6 +5245,29 @@ async def _run_live_or_paper(
             except asyncio.CancelledError:
                 pass
 
+    # Страховка при выключении/остановке процесса: если live-позиция ещё
+    # открыта, досоздаём биржевую защиту (reduceOnly TP + STOP_MARKET backstop),
+    # сохраняем state и оставляем позицию в дашборде (report_stopped не должен
+    # обнулять bots.position, пока она реально открыта на бирже).
+    try:
+        pos = tracker.position
+        if cfg.mode == "live" and pos is not None and float(pos.remaining_qty or 0) > 0.000001:
+            log.warning(
+                f"[SHUTDOWN] open live position remains | {pos.direction} "
+                f"qty={pos.remaining_qty} entry={pos.entry_price} — "
+                f"ensuring exchange protection before exit"
+            )
+            await _ensure_exchange_protection(
+                order_mgr, cfg, pos, log, tracker=tracker
+            )
+            tracker._save_state()
+            reporter.preserve_position_on_stop = True
+            await _report_position_now(tracker, pos)
+        else:
+            reporter.preserve_position_on_stop = False
+    except Exception as e:
+        log.warning(f"[SHUTDOWN] exchange protection failed: {e}")
+
 
 
 
