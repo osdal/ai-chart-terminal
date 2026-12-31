@@ -380,6 +380,20 @@ function evaluatePro(): LicenseStatus {
   return evaluateLicenseSnapshot(loadOrInitInstallation(), LICENSE_PUBLIC_KEY_PEM);
 }
 
+/**
+ * installation_id этой установки (для привязки Telegram и настроек).
+ * В отличие от licenseStatus(), не подменяется демо-статусом testnet.
+ * В режиме сайта (SITE_ADMIN_MODE) собственного installation_id нет.
+ */
+export function currentInstallationId(): string | null {
+  if (SITE_ADMIN_MODE) return null;
+  try {
+    return loadOrInitInstallation().installation_id || null;
+  } catch {
+    return null;
+  }
+}
+
 export function licenseStatus(): LicenseStatus {
   if (SITE_ADMIN_MODE) {
     return getSiteMode() === "pro" ? hostedProStatus() : freeStatus(true);

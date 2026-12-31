@@ -17,7 +17,6 @@ process.env.MAX_CHAIN_LEGS_FILE = path.join(TMP_DIR, "data", "max_chain_legs.jso
 process.env.BOT_SETTINGS_SKIP_DB = "1";
 const SITE_FILE = path.join(TMP_DIR, "site_mode_live.json");
 process.env.SITE_MODE_FILE = SITE_FILE;
-process.env.SETTINGS_PASSWORD = "Test-Password-123";
 process.env.SETTINGS_ADMIN_TOKEN = "admin-token-abc";
 delete process.env.SETTINGS_SESSION_SECRET;
 delete process.env.SETTINGS_SESSION_TTL_SEC;

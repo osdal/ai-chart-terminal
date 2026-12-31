@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Megaphone,
   RefreshCw,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import {
@@ -12,8 +11,6 @@ import {
   fetchLicenseStatus,
   fetchSettings,
   fetchSettingsSession,
-  loginSettings,
-  logoutSettings,
   createBanner,
   updateBannerLink,
   deleteBanner,
@@ -24,6 +21,7 @@ import {
   type SettingsSession,
   type SettingsSnapshot,
 } from "./hooks/useApi";
+import RegistrationCard from "./RegistrationCard";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -66,10 +64,6 @@ export default function BannerPage() {
   const [session, setSession] = useState<SettingsSession | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
-
-  const [password, setPassword] = useState("");
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [snapshotLoading, setSnapshotLoading] = useState(false);
@@ -130,36 +124,17 @@ export default function BannerPage() {
     if (session?.authenticated) void loadSnapshot();
   }, [session?.authenticated, loadSnapshot]);
 
-  const doLogin = async () => {
-    if (!password) {
-      setLoginError("Введите пароль настроек.");
-      return;
-    }
-    setLoginBusy(true);
-    setLoginError(null);
-    try {
-      await loginSettings(password);
-      setPassword("");
-      setSession((prev) => (prev ? { ...prev, authenticated: true } : prev));
-      await loadSnapshot();
-    } catch (e) {
-      setLoginError(errorMessage(e));
-    } finally {
-      setLoginBusy(false);
-    }
-  };
-
-  const doLogout = async () => {
-    try {
-      await logoutSettings();
-    } catch {
-      /* cookie всё равно будет очищена */
-    }
-    setSnapshot(null);
-    setPassword("");
-    setLoginError(null);
-    setSession((prev) => (prev ? { ...prev, authenticated: false } : prev));
-  };
+  const onTelegramRegistered = useCallback(() => {
+    void (async () => {
+      try {
+        const s = await fetchSettingsSession(true);
+        setSession(s);
+        if (s.authenticated) await loadSnapshot();
+      } catch {
+        /* следующая проверка произойдёт при обновлении страницы */
+      }
+    })();
+  }, [loadSnapshot]);
 
   if (sessionLoading || hosted === null) {
     return (
@@ -194,8 +169,6 @@ export default function BannerPage() {
     );
   }
 
-  const configured = session?.configured ?? false;
-
   // Владельческий сайт: /banner показывает сообщение, управление только
   // в локальном дашборде с активной PRO-лицензией.
   if (hosted === true) {
@@ -220,68 +193,35 @@ export default function BannerPage() {
     );
   }
 
-  if (configured && !session?.authenticated) {
+  // Локальная установка: доступ к настройкам открывается после регистрации
+  // через Telegram (без пароля).
+  if (!session?.authenticated) {
     return (
       <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
-        <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
-          <Card className="border border-[#2b3440] bg-[#161b22]">
-            <CardHeader className="px-4 pb-2 pt-4">
-              <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
-                <ShieldCheck className="h-4 w-4" /> Вход в настройки
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4">
-              <p className="text-xs leading-relaxed text-[#8b949e]">
-                Введите пароль из SETTINGS_PASSWORD (или администраторский токен
-                SETTINGS_ADMIN_TOKEN). Сессия хранится в защищённой HttpOnly cookie.
-              </p>
-              <label className="block text-xs text-[#8b949e]">
-                Пароль
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !loginBusy) void doLogin();
-                  }}
-                  disabled={loginBusy}
-                  placeholder="Пароль настроек"
-                  className={`${inputCls} mt-1`}
-                />
-              </label>
-              {loginError && (
-                <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                  {loginError}
+        <div className="mx-auto w-full max-w-xl space-y-3 px-3 py-4 sm:px-6 sm:py-6">
+          {session?.registration?.installation_id ? (
+            <RegistrationCard
+              installationId={session.registration.installation_id}
+              onRegistered={onTelegramRegistered}
+            />
+          ) : (
+            <Card className="border border-amber-500/40 bg-[#161b22]">
+              <CardContent className="space-y-2 px-4 py-4">
+                <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  Не удалось определить ID установки
                 </div>
-              )}
-              <Button className="w-full" onClick={() => void doLogin()} disabled={loginBusy || !password}>
-                {loginBusy ? "Проверка…" : "Войти"}
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-    );
-  }
-
-  // Настройки не настроены / нет авторизации
-  if (!configured || !session?.authenticated) {
-    return (
-      <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
-        <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
-          <Card className="border border-amber-500/40 bg-[#161b22]">
-            <CardContent className="space-y-2 px-4 py-4">
-              <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
-                <ShieldCheck className="h-4 w-4" />
-                Настройки не настроены
-              </div>
-              <p className="text-xs leading-relaxed text-[#8b949e]">
-                Доступ к управлению баннерами закрыт, пока в .env.live не задан
-                SETTINGS_PASSWORD или SETTINGS_ADMIN_TOKEN.
-              </p>
-            </CardContent>
-          </Card>
+                <p className="text-xs leading-relaxed text-[#8b949e]">
+                  Обновите страницу или перезапустите API-сервис.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+          {!!session?.registration?.error && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+              Сервис регистрации: {session.registration.error}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -335,14 +275,6 @@ export default function BannerPage() {
             >
               {proActive ? "PRO" : "FREE"}
             </Badge>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void doLogout()}
-              className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
-            >
-              Выйти
-            </Button>
           </div>
         </header>
 

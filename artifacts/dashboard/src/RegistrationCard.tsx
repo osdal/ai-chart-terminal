@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, Lock, RefreshCw } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -12,35 +12,68 @@ function errorMessage(e: unknown): string {
   return String(e || "Неизвестная ошибка");
 }
 
+const POLL_INTERVAL_MS = 4000;
+
 /**
- * Карточка регистрации через Telegram для клиентской локальной установки.
- * Вставляется в Dashboard, когда у клиента есть installation_id и нет хост-сайта.
- * Даёт ссылку на https://osdal.duckdns.org/scalper-register/?install=<installationId>
- * и показывает статус привязки установки (регистрация + лицензия).
+ * Карточка регистрации через Telegram для локальной установки.
+ * Регистрация нужна для доступа к настройкам бота (/settings): после привязки
+ * установки к Telegram-аккаунту настройки открываются автоматически, без пароля.
+ * Пока установка не зарегистрирована, статус проверяется сама (раз в 4 секунды).
  */
-export default function RegistrationCard({ installationId }: { installationId: string | null }) {
+export default function RegistrationCard({
+  installationId,
+  onRegistered,
+  hideWhenRegistered = false,
+}: {
+  installationId: string | null;
+  onRegistered?: () => void;
+  hideWhenRegistered?: boolean;
+}) {
   const [status, setStatus] = useState<RegistrationStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [checkBusy, setCheckBusy] = useState(false);
+  const notifiedRef = useRef(false);
+  const onRegisteredRef = useRef(onRegistered);
+  onRegisteredRef.current = onRegistered;
+
+  useEffect(() => {
+    notifiedRef.current = false;
+  }, [installationId]);
 
   useEffect(() => {
     if (!installationId) return;
     let alive = true;
-    (async () => {
+    let timer: number | undefined;
+
+    const load = async () => {
       try {
-        setLoading(true);
-        setError(null);
         const s = await registrationStatus(installationId);
-        if (alive) setStatus(s);
+        if (!alive) return;
+        setStatus(s);
+        setError(null);
+        if (s.registered && !notifiedRef.current) {
+          notifiedRef.current = true;
+          onRegisteredRef.current?.();
+        }
       } catch (e) {
         if (alive) setError(errorMessage(e));
       } finally {
         if (alive) setLoading(false);
       }
-    })();
+    };
+
+    void load();
+    // Автоопрос, пока установка не зарегистрирована (и периодически после —
+    // чтобы подхватить смену аккаунта/лицензии без ручного обновления).
+    timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load();
+    }, POLL_INTERVAL_MS);
+
     return () => {
       alive = false;
+      if (timer !== undefined) window.clearInterval(timer);
     };
   }, [installationId]);
 
@@ -52,9 +85,13 @@ export default function RegistrationCard({ installationId }: { installationId: s
   const refresh = async () => {
     setCheckBusy(true);
     try {
-      setError(null);
       const s = await registrationStatus(installId);
       setStatus(s);
+      setError(null);
+      if (s.registered && !notifiedRef.current) {
+        notifiedRef.current = true;
+        onRegisteredRef.current?.();
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -63,51 +100,58 @@ export default function RegistrationCard({ installationId }: { installationId: s
   };
 
   const registered = status?.registered ?? false;
+  const username = status?.user?.telegram_username ?? null;
   const licActive = status?.license.active ?? false;
   const daysLeft = status?.license.days_left ?? 0;
   const paidUntil = status?.license.paid_until ?? null;
-  const installationBound = status?.license.installation_bound ?? false;
+
+  if (hideWhenRegistered && registered) return null;
 
   return (
     <Card className="border border-[#2b3440] bg-[#161b22]">
       <CardHeader className="px-4 pb-2 pt-4">
         <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
           <Lock className="h-4 w-4 text-[#f0b90b]" />
-          Привязка установки к Telegram
+          Регистрация для доступа к настройкам бота
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 px-4 pb-4">
         <p className="text-[11px] leading-relaxed text-[#8b949e]">
-          После установки бота зарегистрируйтесь через Telegram, чтобы я видел ваши данные и лицензию.
-          Перейдите по ссылке ниже (она содержит ID вашей установки):
+          Зарегистрируйтесь через Telegram, чтобы открыть настройки бота и ввести ключи
+          Binance и AI. После регистрации настройки откроются автоматически — пароль не нужен.
         </p>
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            readOnly
-            value={registerUrl}
-            className={`${inputCls} text-[11px] font-mono text-[#c9d1d9] cursor-pointer`}
-            title="Ссылка на регистрацию"
-          />
-          <Button
-            size="sm"
-            onClick={() => {
-              navigator.clipboard.writeText(registerUrl);
-            }}
-            className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
-            title="Скопировать ссылку"
-          >
-            <ExternalLink className="mr-1 h-3 w-3" />Копировать
-          </Button>
-          <a
-            href={registerUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 rounded border border-[#f0b90b] bg-[#f0b90b] px-2.5 py-1.5 text-xs font-semibold text-[#0d1117] hover:bg-[#f0b90b]/90"
-          >
-            Открыть регистрацию <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
+        {!registered && (
+          <>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={registerUrl}
+                className={`${inputCls} text-[11px] font-mono text-[#c9d1d9] cursor-pointer`}
+                title="Ссылка на регистрацию"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <Button
+                size="sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(registerUrl);
+                }}
+                className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
+                title="Скопировать ссылку"
+              >
+                <ExternalLink className="mr-1 h-3 w-3" />Копировать
+              </Button>
+              <a
+                href={registerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1 rounded border border-[#f0b90b] bg-[#f0b90b] px-2.5 py-1.5 text-xs font-semibold text-[#0d1117] hover:bg-[#f0b90b]/90"
+              >
+                Зарегистрироваться в Telegram <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </>
+        )}
 
         <div className="border-t border-[#2b3440] pt-3">
           <div className="flex items-center justify-between gap-2 mb-1">
@@ -139,7 +183,7 @@ export default function RegistrationCard({ installationId }: { installationId: s
             </div>
           )}
 
-          {!loading && !error && (
+          {!loading && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
               <span className="flex items-center gap-1">
                 {registered ? (
@@ -148,39 +192,42 @@ export default function RegistrationCard({ installationId }: { installationId: s
                   <AlertTriangle className="h-3 w-3 text-amber-400" />
                 )}
                 {registered
-                  ? "Зарегистрирован через Telegram"
+                  ? username
+                    ? `Зарегистрирован через Telegram: @${username}`
+                    : "Зарегистрирован через Telegram"
                   : "Ещё не зарегистрирован"}
               </span>
-              <span className="flex items-center gap-1">
-                {licActive ? (
-                  <span className="text-emerald-300">PRO активно</span>
-                ) : (
-                  <span className="text-[#8b949e]">Лицензия не активна</span>
-                )}
-                {paidUntil && licActive && (
-                  <span className="text-[#8b949e]">· до {formatKyiv(paidUntil)}</span>
-                )}
-                {licActive && daysLeft ? (
-                  <span className="text-[#8b949e]">· {daysLeft} дн.</span>
-                ) : null}
-              </span>
-              <span className="flex items-center gap-1">
-                {installationBound ? (
-                  <span className="text-emerald-300">установка привязана</span>
-                ) : (
-                  <span className="text-[#8b949e]">установка не привязана</span>
-                )}
-              </span>
+              {status && (
+                <span className="flex items-center gap-1">
+                  {licActive ? (
+                    <span className="text-emerald-300">PRO активно</span>
+                  ) : (
+                    <span className="text-[#8b949e]">Лицензия не активна</span>
+                  )}
+                  {paidUntil && licActive && (
+                    <span className="text-[#8b949e]">· до {formatKyiv(paidUntil)}</span>
+                  )}
+                  {licActive && daysLeft ? (
+                    <span className="text-[#8b949e]">· {daysLeft} дн.</span>
+                  ) : null}
+                </span>
+              )}
               <span className="flex items-center gap-1 font-mono text-xs text-[#6e7681]">
                 ID: {shortInstallation(installId)}
               </span>
             </div>
           )}
 
-          {!registered && !loading && !error && (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-              Пройдите регистрацию по ссылке выше — после привязки ваша установка и лицензия
-              будут видны на админ-странице <span className="font-mono">/users</span>.
+          {registered && !loading && (
+            <div className="mt-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+              Регистрация завершена. Доступ к настройкам бота открыт.
+            </div>
+          )}
+
+          {!registered && !loading && (
+            <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+              Нажмите «Зарегистрироваться в Telegram» и подтвердите регистрацию в Telegram.
+              После привязки доступ к настройкам откроется автоматически.
             </div>
           )}
         </div>

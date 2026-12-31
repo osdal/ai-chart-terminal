@@ -2585,18 +2585,18 @@ export default function Dashboard() {
             <RefreshCw className="w-4 h-4 mr-2" />Refresh
           </Button>
           <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
-            <a href="/settings" title="Настройки ключей и режима Free/PRO (по паролю)">
+            <a href="/settings" title="Настройки ключей и режима Free/PRO">
               <Settings className="w-4 h-4 mr-2" />Настройки
             </a>
           </Button>
           <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
-            <a href="/banner" title="Управление рекламными баннерами (по паролю)">
+            <a href="/banner" title="Управление рекламными баннерами">
               <Megaphone className="w-4 h-4 mr-2" />Баннеры
             </a>
           </Button>
           {license?.hostedSite && (
             <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
-              <a href="/users" title="Управление пользователями и лицензиями (по паролю)">
+              <a href="/users" title="Управление пользователями и лицензиями">
                 <Users className="w-4 h-4 mr-2" />Пользователи
               </a>
             </Button>
@@ -2615,7 +2615,7 @@ export default function Dashboard() {
           <LicensePanel license={license} onChange={setLicense} />
 
           {license && !license.hostedSite && license.installationId && (
-            <RegistrationCard installationId={license.installationId} />
+            <RegistrationCard installationId={license.installationId} hideWhenRegistered />
           )}
 
           <Tabs defaultValue="chart">

@@ -5,7 +5,7 @@
 #  Free: одна активная пара одновременно, только ручные заявки, без авто-трейда.
 #  PRO:  все 66 пар одновременно после активации лицензии в дашборде.
 #  Требования: docker, docker compose v2, python3.
-#  Ключи Binance и (в PRO) ключи AI вводятся на защищённой странице /settings после установки.
+#  Ключи Binance и (в PRO) ключи AI вводятся на странице /settings после регистрации через Telegram.
 # ============================================================
 
 # ---------- 0. Риск-предупреждение и подтверждение ----------
@@ -269,7 +269,11 @@ for name in BINANCE_API_KEY BINANCE_API_SECRET GEMINI_API_KEY; do
   if is_placeholder "$(get_env "$name")"; then set_env "$name" ""; fi
 done
 
-# .env.testnet: копия .env.live с тестnet-путями (ключи/пароль уже обработаны).
+# Пароля для /settings больше нет (доступ открывается после регистрации
+# установки через Telegram). Убираем устаревшую строку из старых .env.
+sed -i '/^SETTINGS_PASSWORD=/d' .env.live
+
+# .env.testnet: копия .env.live с тестnet-путями (ключи уже обработаны).
 backup_env_dir .env.testnet
 if [ ! -f .env.testnet ]; then
   cp .env.live .env.testnet
@@ -282,7 +286,8 @@ fi
 sed -i -e 's/^BOT_ENV=.*/BOT_ENV=testnet/' \
      -e 's/^BINANCE_TESTNET=.*/BINANCE_TESTNET=true/' \
      -e 's#^BOT_CONFIG_DIR=.*#BOT_CONFIG_DIR=./bot/configs/testnet#' \
-     -e 's#^DATABASE_PATH=.*#DATABASE_PATH=./data/bot_testnet.db#' .env.testnet
+     -e 's#^DATABASE_PATH=.*#DATABASE_PATH=./data/bot_testnet.db#' \
+     -e '/^SETTINGS_PASSWORD=/d' .env.testnet
 if ! grep -q '^BINANCE_TESTNET=' .env.testnet; then
   echo 'BINANCE_TESTNET=true' >> .env.testnet
 fi
@@ -342,14 +347,9 @@ echo ""
 echo "=== Готово ==="
 echo "  API:       http://localhost:5101"
 echo "  Dashboard: http://localhost:5276"
-echo "  Настройки: http://localhost:5276/settings  (переключатель Live / Testnet)"
+echo "  Настройки: http://localhost:5276/settings  (после регистрации через Telegram; Live / Testnet)"
 echo "  Testnet API: http://localhost:5102 (запущен; переключение — в /settings)"
 echo "  Testnet Dashboard: http://localhost:5277 (опционально: docker compose --profile testnet up -d dashboard-testnet)"
-SETTINGS_PASSWORD_SHOW="$(get_env SETTINGS_PASSWORD)"
-if [ -n "$SETTINGS_PASSWORD_SHOW" ]; then
-  echo "  Пароль /settings: ${SETTINGS_PASSWORD_SHOW}"
-  echo "  (хранится в .env.live как SETTINGS_PASSWORD; можно заменить)"
-fi
 if [ "$EDITION" = "pro" ]; then
   echo "  Редакция:  PRO (все пары одновременно после активации лицензии)"
   echo "  Пар:       ${#CONFIGS[@]} (лицензия активируется в панели «Лицензия» или на /settings)"
@@ -359,7 +359,8 @@ else
 fi
 echo ""
 echo "Дальше:"
-echo "  0. Открой http://localhost:5276/settings и войди паролем /settings."
+echo "  0. Открой http://localhost:5276 и зарегистрируй установку через Telegram (карточка регистрации)."
+echo "     После регистрации автоматически откроется доступ к настройкам бота: http://localhost:5276/settings"
 echo "     Там задаются ключи Binance; ключи AI (Gemini/Groq/OpenRouter-free и OpenRouter PRO) доступны в PRO."
 echo "  1. Ключи Binance применяются к ботам после перезапуска (Stop/Start или «Перезапустить всех»)."
 if [ "$EDITION" = "pro" ]; then

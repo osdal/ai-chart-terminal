@@ -64,7 +64,7 @@ export default function UsersPage() {
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
-  const [password, setPassword] = useState("");
+  const [adminToken, setAdminToken] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -196,15 +196,15 @@ export default function UsersPage() {
   // ── вход / выход ────────────────────────────────────────────────────────
 
   const doLogin = async () => {
-    if (!password) {
-      setLoginError("Введите пароль настроек.");
+    if (!adminToken) {
+      setLoginError("Введите токен администратора.");
       return;
     }
     setLoginBusy(true);
     setLoginError(null);
     try {
-      await loginSettings(password);
-      setPassword("");
+      await loginSettings(adminToken);
+      setAdminToken("");
       setSession((prev) => (prev ? { ...prev, authenticated: true } : prev));
       void loadStats();
       void loadUsers();
@@ -224,7 +224,7 @@ export default function UsersPage() {
     setSession((prev) => (prev ? { ...prev, authenticated: false } : prev));
     setStats(null);
     setUsers([]);
-    setPassword("");
+    setAdminToken("");
     setLoginError(null);
     setMessage(null);
   };
@@ -391,75 +391,10 @@ export default function UsersPage() {
   }
 
   const configured = session?.configured ?? false;
-
-  if (configured && !session?.authenticated) {
-    return (
-      <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
-        <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
-          <Card className="border border-[#2b3440] bg-[#161b22]">
-            <CardHeader className="px-4 pb-2 pt-4">
-              <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
-                <ShieldCheck className="h-4 w-4" /> Вход в настройки
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4">
-              <p className="text-xs leading-relaxed text-[#8b949e]">
-                Введите пароль из <span className="font-mono">SETTINGS_PASSWORD</span> (или
-                администраторский токен). Сессия хранится в защищённой HttpOnly cookie.
-              </p>
-              <label className="block text-xs text-[#8b949e]">
-                Пароль
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !loginBusy) void doLogin();
-                  }}
-                  disabled={loginBusy}
-                  placeholder="Пароль настроек"
-                  className={`${inputCls} mt-1`}
-                />
-              </label>
-              {loginError && (
-                <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-                  {loginError}
-                </div>
-              )}
-              <Button className="w-full" onClick={() => void doLogin()} disabled={loginBusy || !password}>
-                {loginBusy ? "Проверка…" : "Войти"}
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-    );
-  }
-
-  if (!configured || !session?.authenticated) {
-    return (
-      <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
-        <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
-          <Card className="border border-amber-500/40 bg-[#161b22]">
-            <CardContent className="space-y-2 px-4 py-4">
-              <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
-                <Lock className="h-4 w-4" />
-                Страница настроек ещё не настроена
-              </div>
-              <p className="text-xs leading-relaxed text-[#8b949e]">
-                Доступ к управлению пользователями закрыт, пока в <span className="font-mono">.env.live</span> не задан
-                пароль. Добавьте <span className="font-mono">SETTINGS_PASSWORD=&lt;пароль&gt;</span> и перезапустите API.
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-    );
-  }
+  const isLocalInstall = session ? !session.hostedSite : hosted === false;
 
   // На клиентской локальной установке (не админ-сайт) управление пользователями недоступно.
-  if (hosted === false) {
+  if (isLocalInstall) {
     return (
       <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
         <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
@@ -472,15 +407,78 @@ export default function UsersPage() {
               <p className="text-xs leading-relaxed text-[#8b949e]">
                 Страница <span className="font-mono">/users</span> показывает полный список зарегистрированных
                 клиентов и их лицензий только на админ-сайте <span className="font-mono">https://osdal.duckdns.org</span>
-                (после входа в настройки). На локальной установке здесь будет только ваша собственная запись.
+                (после входа администратора). На локальной установке настройки бота открываются после
+                регистрации через Telegram.
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void doLogout()}
-                className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
-              >
-                Выйти
+              <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
+                <a href="/settings">Настройки бота</a>
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  if (!configured || !session?.authenticated) {
+    if (!configured) {
+      return (
+        <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
+          <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
+            <Card className="border border-amber-500/40 bg-[#161b22]">
+              <CardContent className="space-y-2 px-4 py-4">
+                <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
+                  <Lock className="h-4 w-4" />
+                  Админ-доступ к настройкам не настроен
+                </div>
+                <p className="text-xs leading-relaxed text-[#8b949e]">
+                  Доступ к управлению пользователями закрыт, пока в <span className="font-mono">.env.live</span> не задан
+                  токен администратора. Добавьте <span className="font-mono">SETTINGS_ADMIN_TOKEN=&lt;токен&gt;</span> и
+                  перезапустите API.
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="min-h-screen bg-[#0d1117] text-[#e6edf3]">
+        <div className="mx-auto w-full max-w-md space-y-5 px-3 py-4 sm:px-6 sm:py-6">
+          <Card className="border border-[#2b3440] bg-[#161b22]">
+            <CardHeader className="px-4 pb-2 pt-4">
+              <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
+                <ShieldCheck className="h-4 w-4" /> Вход администратора
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 px-4 pb-4">
+              <p className="text-xs leading-relaxed text-[#8b949e]">
+                Введите токен администратора из{" "}
+                <span className="font-mono">SETTINGS_ADMIN_TOKEN</span>. Сессия хранится в защищённой
+                HttpOnly cookie.
+              </p>
+              <label className="block text-xs text-[#8b949e]">
+                Токен администратора
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={adminToken}
+                  onChange={(e) => setAdminToken(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !loginBusy) void doLogin();
+                  }}
+                  disabled={loginBusy}
+                  placeholder="Токен администратора"
+                  className={`${inputCls} mt-1`}
+                />
+              </label>
+              {loginError && (
+                <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {loginError}
+                </div>
+              )}
+              <Button className="w-full" onClick={() => void doLogin()} disabled={loginBusy || !adminToken}>
+                {loginBusy ? "Проверка…" : "Войти"}
               </Button>
             </CardContent>
           </Card>

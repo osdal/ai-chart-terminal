@@ -35,6 +35,7 @@ import {
   updateGlobalMaxChainLegs,
 } from "./hooks/useApi";
 import LicensePanel from "./LicensePanel";
+import RegistrationCard from "./RegistrationCard";
 import UpdatesPanel from "./UpdatesPanel";
 import { getTradingEnv, setTradingEnv, type TradingEnv } from "./lib/envMode";
 import { Badge } from "./components/ui/badge";
@@ -860,7 +861,7 @@ export default function SettingsPage() {
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
-  const [password, setPassword] = useState("");
+  const [adminToken, setAdminToken] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -950,42 +951,64 @@ export default function SettingsPage() {
     };
   }, [loadSettings, loadGlobalMaxChainLegs]);
 
+  const isTelegramMode = session?.mode === "telegram" || (!!session && !session.hostedSite);
+
+  // Локальная установка: пока нет доступа, периодически проверяем статус
+  // регистрации (после привязки Telegram настройки откроются сами).
   useEffect(() => {
-    let alive = true;
-    (async () => {
+    if (!isTelegramMode || session?.authenticated) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void (async () => {
+        try {
+          const s = await fetchSettingsSession();
+          setSession(s);
+          if (s.authenticated) {
+            await loadSettings();
+            await loadGlobalMaxChainLegs();
+          }
+        } catch {
+          /* следующая попытка через интервал */
+        }
+      })();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [isTelegramMode, session?.authenticated, loadSettings, loadGlobalMaxChainLegs]);
+
+  const onTelegramRegistered = useCallback(() => {
+    void (async () => {
       try {
-        const s = await fetchSettingsSession();
-        if (!alive) return;
+        const s = await fetchSettingsSession(true);
         setSession(s);
-        if (s.authenticated) await loadSettings();
-      } catch (e) {
-        if (alive) setSessionError(errorMessage(e));
-      } finally {
-        if (alive) setSessionLoading(false);
+        if (s.authenticated) {
+          await loadSettings();
+          await loadGlobalMaxChainLegs();
+        }
+      } catch {
+        /* следующая попытка по таймеру */
       }
     })();
-    return () => {
-      alive = false;
-    };
-  }, [loadSettings]);
+  }, [loadSettings, loadGlobalMaxChainLegs]);
 
   const handleAuthError = useCallback((e: unknown) => {
     if (!isAuthError(e)) return;
     setSnapshot(null);
     setSession((prev) => (prev ? { ...prev, authenticated: false } : prev));
-    setLoginError("Сессия истекла — войдите в настройки заново.");
+    setLoginError(
+      "Доступ к настройкам закрыт. Обновите страницу или проверьте регистрацию через Telegram.",
+    );
   }, []);
 
   const doLogin = async () => {
-    if (!password) {
-      setLoginError("Введите пароль настроек.");
+    if (!adminToken) {
+      setLoginError("Введите токен администратора.");
       return;
     }
     setLoginBusy(true);
     setLoginError(null);
     try {
-      await loginSettings(password);
-      setPassword("");
+      await loginSettings(adminToken);
+      setAdminToken("");
       setSession((prev) => (prev ? { ...prev, authenticated: true } : prev));
       await loadSettings();
     } catch (e) {
@@ -1002,7 +1025,7 @@ export default function SettingsPage() {
       /* cookie всё равно будет очищена на следующем входе */
     }
     setSnapshot(null);
-    setPassword("");
+    setAdminToken("");
     setLoginError(null);
     setModeError(null);
     setModeMessage(null);
@@ -1107,7 +1130,7 @@ export default function SettingsPage() {
             </Button>
             {hostedSite && (
               <Button asChild variant="outline" size="sm" className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]">
-                <a href="/users" title="Управление пользователями и лицензиями (по паролю)">
+                <a href="/users" title="Управление пользователями и лицензиями (админ-сайт)">
                   <Users className="w-4 h-4 mr-2" />Пользователи
                 </a>
               </Button>
@@ -1117,7 +1140,9 @@ export default function SettingsPage() {
                 Настройки
               </h1>
               <p className="text-[11px] text-[#8b949e] sm:text-xs">
-                Ключи Binance и AI, режим Live/Testnet и Free/PRO. Доступ только после входа.
+                {isTelegramMode
+                  ? "Ключи Binance и AI, режим Live/Testnet и Free/PRO. Доступ открывается после регистрации через Telegram."
+                  : "Ключи Binance и AI, режим Live/Testnet и Free/PRO. Доступ только после входа администратора."}
               </p>
             </div>
           </div>
@@ -1141,15 +1166,22 @@ export default function SettingsPage() {
               >
                 {edition === "pro" ? "PRO" : "FREE"}
               </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void doLogout()}
-                className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
-              >
-                <LogOut className="mr-1.5 h-3.5 w-3.5" />
-                Выйти
-              </Button>
+              {isTelegramMode && session.registration?.username && (
+                <Badge className="border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#c9d1d9]">
+                  Telegram: @{session.registration.username}
+                </Badge>
+              )}
+              {!isTelegramMode && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void doLogout()}
+                  className="border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
+                >
+                  <LogOut className="mr-1.5 h-3.5 w-3.5" />
+                  Выйти
+                </Button>
+              )}
             </div>
           )}
         </header>
@@ -1184,51 +1216,64 @@ export default function SettingsPage() {
           </Card>
         )}
 
-        {!sessionLoading && !sessionError && session && !session.configured && (
-          <Card className="border border-amber-500/40 bg-[#161b22]">
+        {!sessionLoading && !sessionError && isTelegramMode && session && !session.authenticated && (
+          <div className="mx-auto w-full max-w-xl space-y-3">
+            <RegistrationCard
+              installationId={session.registration?.installation_id ?? null}
+              onRegistered={onTelegramRegistered}
+            />
+            {session.registration?.error && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                Сервис регистрации: {session.registration.error}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!sessionLoading && !sessionError && session && !isTelegramMode && !session.configured && (
+          <Card className="mx-auto w-full max-w-md border border-amber-500/40 bg-[#161b22]">
             <CardContent className="space-y-2 px-4 py-4">
               <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
                 <Lock className="h-4 w-4" />
-                Страница настроек ещё не настроена
+                Админ-доступ к настройкам не настроен
               </div>
               <p className="text-xs leading-relaxed text-[#8b949e]">
-                Доступ к настройкам закрыт, пока в <span className="font-mono">.env.live</span> не задан
-                пароль. Добавьте строку{" "}
-                <span className="font-mono text-[#e6edf3]">SETTINGS_PASSWORD=&lt;пароль&gt;</span>{" "}
-                (или <span className="font-mono text-[#e6edf3]">SETTINGS_ADMIN_TOKEN=&lt;токен&gt;</span>)
-                и перезапустите API-сервис. После этого войдите на этой странице.
+                На серверной установке доступ к настройкам закрыт, пока в{" "}
+                <span className="font-mono">.env.live</span> не задан токен администратора. Добавьте
+                строку{" "}
+                <span className="font-mono text-[#e6edf3]">SETTINGS_ADMIN_TOKEN=&lt;токен&gt;</span>{" "}
+                и перезапустите API-сервис.
               </p>
             </CardContent>
           </Card>
         )}
 
-        {!sessionLoading && !sessionError && session && session.configured && !session.authenticated && (
+        {!sessionLoading && !sessionError && session && !isTelegramMode && session.configured && !session.authenticated && (
           <Card className="mx-auto w-full max-w-md border border-[#2b3440] bg-[#161b22]">
             <CardHeader className="px-4 pb-2 pt-4">
               <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
                 <ShieldCheck className="h-4 w-4 text-[#f0b90b]" />
-                Вход в настройки
+                Вход администратора
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 px-4 pb-4">
               <p className="text-xs leading-relaxed text-[#8b949e]">
-                Введите пароль из{" "}
-                <span className="font-mono text-[#c9d1d9]">SETTINGS_PASSWORD</span> (или
-                администраторский токен <span className="font-mono text-[#c9d1d9]">SETTINGS_ADMIN_TOKEN</span>).
-                Сессия хранится в защищённой HttpOnly cookie.
+                Введите токен администратора из{" "}
+                <span className="font-mono text-[#c9d1d9]">SETTINGS_ADMIN_TOKEN</span>. Сессия
+                хранится в защищённой HttpOnly cookie.
               </p>
               <label className="block text-xs text-[#8b949e]">
-                Пароль
+                Токен администратора
                 <input
                   type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="off"
+                  value={adminToken}
+                  onChange={(e) => setAdminToken(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !loginBusy) void doLogin();
                   }}
                   disabled={loginBusy}
-                  placeholder="Пароль настроек"
+                  placeholder="Токен администратора"
                   className={`${inputCls} mt-1`}
                 />
               </label>
@@ -1240,7 +1285,7 @@ export default function SettingsPage() {
               <Button
                 className="w-full"
                 onClick={() => void doLogin()}
-                disabled={loginBusy || !password}
+                disabled={loginBusy || !adminToken}
               >
                 {loginBusy ? (
                   <RefreshCw className="mr-1.5 h-4 w-4 animate-spin" />

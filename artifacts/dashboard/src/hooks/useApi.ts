@@ -1212,13 +1212,30 @@ export function checkLicense(): Promise<LicenseStatus & { ok?: boolean }> {
   });
 }
 
-// ── Настройки /settings (защищены паролем, cookie-сессия) ────────────────────
+// ── Настройки /settings ──────────────────────────────────────────────────────
+// Локальная установка: доступ по регистрации в Telegram (без пароля).
+// Серверная админка (hostedSite): вход по токену администратора (cookie-сессия).
+
+export interface SettingsRegistrationInfo {
+  installation_id: string | null;
+  registered: boolean;
+  active: boolean;
+  username: string | null;
+  first_name: string | null;
+  telegram_id?: number | null;
+  status?: string | null;
+  checked_at: string | null;
+  source: "live" | "cache" | "none";
+  error: string | null;
+}
 
 export interface SettingsSession {
   configured: boolean;
   authenticated: boolean;
   hostedSite: boolean;
+  mode?: "admin" | "telegram";
   env?: string;
+  registration?: SettingsRegistrationInfo;
 }
 
 export interface SettingsMaskedField {
@@ -1342,14 +1359,15 @@ async function settingsRequest<T>(path: string, init: RequestInit = {}): Promise
   }
 }
 
-export function fetchSettingsSession(): Promise<SettingsSession> {
-  return settingsRequest<SettingsSession>("/session");
+export function fetchSettingsSession(refresh = false): Promise<SettingsSession> {
+  return settingsRequest<SettingsSession>(refresh ? "/session?refresh=1" : "/session");
 }
 
-export function loginSettings(password: string): Promise<{ ok: boolean }> {
+/** Вход в серверную админку (hostedSite) по токену SETTINGS_ADMIN_TOKEN. */
+export function loginSettings(token: string): Promise<{ ok: boolean }> {
   return settingsRequest<{ ok: boolean }>("/login", {
     method: "POST",
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ token }),
   });
 }
 

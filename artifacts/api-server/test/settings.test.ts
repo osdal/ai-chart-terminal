@@ -133,7 +133,8 @@ test("AI-ключи общие: сохранение пишет в .env.live и 
   fs.rmSync(testnetFile, { force: true });
 });
 
-test("settingsAuth: пароль/токен, cookie-сессия и fail-closed", async () => {
+test("settingsAuth: админ-токен, cookie-сессия и fail-closed (пароль не принимается)", async () => {
+  // Старый SETTINGS_PASSWORD специально оставлен в env: он больше не должен работать.
   setEnv("SETTINGS_PASSWORD", "Test-Password-123");
   setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
   setEnv("SETTINGS_SESSION_SECRET", undefined);
@@ -141,11 +142,12 @@ test("settingsAuth: пароль/токен, cookie-сессия и fail-closed"
 
   const auth = await import("../src/lib/settingsAuth.ts");
 
+  assert.equal(auth.settingsAdminConfigured(), true);
   assert.equal(auth.settingsAuthConfigured(), true);
-  assert.equal(auth.verifySettingsCredential("Test-Password-123"), true);
-  assert.equal(auth.verifySettingsCredential("admin-token-abc"), true);
-  assert.equal(auth.verifySettingsCredential("wrong-password"), false);
-  assert.equal(auth.verifySettingsCredential(""), false);
+  assert.equal(auth.verifyAdminToken("admin-token-abc"), true);
+  assert.equal(auth.verifyAdminToken("Test-Password-123"), false);
+  assert.equal(auth.verifyAdminToken("wrong-token"), false);
+  assert.equal(auth.verifyAdminToken(""), false);
 
   const req = {
     secure: false,
@@ -175,31 +177,34 @@ test("settingsAuth: пароль/токен, cookie-сессия и fail-closed"
     headers: { cookie: cookiePair },
     header: () => undefined,
   } as any;
-  assert.equal(auth.isSettingsAuthenticated(authedReq), true);
+  assert.equal(auth.isAdminAuthenticated(authedReq), true);
 
   const rawCookie = decodeURIComponent(cookiePair.slice(cookiePair.indexOf("=") + 1));
-  const [exp, sig] = rawCookie.split(".");
+  const parts = rawCookie.split(".");
+  assert.equal(parts[0], "admin");
+  const payload = `${parts[0]}.${parts[1]}`;
+  const sig = parts[2];
   const badSig = sig.slice(0, -1) + (sig.endsWith("A") ? "B" : "A");
   const tamperedReq = {
     secure: false,
-    headers: { cookie: `settings_session=${encodeURIComponent(`${exp}.${badSig}`)}` },
+    headers: { cookie: `settings_session=${encodeURIComponent(`${payload}.${badSig}`)}` },
     header: () => undefined,
   } as any;
-  assert.equal(auth.isSettingsAuthenticated(tamperedReq), false);
+  assert.equal(auth.isAdminAuthenticated(tamperedReq), false);
 
   const expiredReq = {
     secure: false,
-    headers: { cookie: `settings_session=${encodeURIComponent(`1.${sig}`)}` },
+    headers: { cookie: `settings_session=${encodeURIComponent(`admin.1.${sig}`)}` },
     header: () => undefined,
   } as any;
-  assert.equal(auth.isSettingsAuthenticated(expiredReq), false);
+  assert.equal(auth.isAdminAuthenticated(expiredReq), false);
 
   const tokenReq = {
     secure: false,
     headers: {},
     header: (name: string) => (name.toLowerCase() === "x-admin-token" ? "admin-token-abc" : undefined),
   } as any;
-  assert.equal(auth.isSettingsAuthenticated(tokenReq), true);
+  assert.equal(auth.isAdminAuthenticated(tokenReq), true);
 
   const httpsHeaders: Record<string, string> = {};
   const httpsRes = {
@@ -223,7 +228,6 @@ test("settingsAuth: пароль/токен, cookie-сессия и fail-closed"
     return out;
   }
 
-  setEnv("SETTINGS_PASSWORD", "");
   setEnv("SETTINGS_ADMIN_TOKEN", "");
   try {
     let nextCalled = false;
@@ -238,8 +242,9 @@ test("settingsAuth: пароль/токен, cookie-сессия и fail-closed"
     assert.equal(notConfigured.statusCode, 503);
     assert.equal(notConfigured.body.code, "settings_not_configured");
     assert.equal(nextCalled, false);
+    // Оставшийся SETTINGS_PASSWORD не даёт доступа.
+    assert.equal(auth.verifyAdminToken("Test-Password-123"), false);
   } finally {
-    setEnv("SETTINGS_PASSWORD", "Test-Password-123");
     setEnv("SETTINGS_ADMIN_TOKEN", "admin-token-abc");
   }
 
@@ -584,6 +589,7 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     assert.equal(r.body.configured, true);
     assert.equal(r.body.authenticated, false);
     assert.equal(r.body.hostedSite, true);
+    assert.equal(r.body.mode, "admin");
 
     r = await request("/api/settings");
     assert.equal(r.status, 401);
@@ -594,11 +600,19 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
     assert.equal(r.body.hostedSite, true);
     assert.equal(r.body.mode.canSwitch, true);
 
-    // JSON-only и rate-limit.
+    // Старый пароль SETTINGS_PASSWORD больше не принимается.
+    r = await request("/api/settings/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.79" },
+      body: JSON.stringify({ password: "Test-Password-123" }),
+    });
+    assert.equal(r.status, 401);
+
+    // JSON-only и rate-limit по неверному токену администратора.
     r = await request("/api/settings/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
-      body: JSON.stringify({ password: "wrong" }),
+      body: JSON.stringify({ token: "wrong" }),
     });
     assert.equal(r.status, 401);
 
@@ -606,21 +620,21 @@ test("HTTP /api/settings: защита, маскировка, ключи и пе
       const fail = await request("/api/settings/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
-        body: JSON.stringify({ password: "wrong" }),
+        body: JSON.stringify({ token: "wrong" }),
       });
       assert.equal(fail.status, 401);
     }
     const blocked = await request("/api/settings/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.77" },
-      body: JSON.stringify({ password: "Test-Password-123" }),
+      body: JSON.stringify({ token: "admin-token-abc" }),
     });
     assert.equal(blocked.status, 429);
 
     r = await request("/api/settings/login", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.78" },
-      body: JSON.stringify({ password: "Test-Password-123" }),
+      body: JSON.stringify({ token: "admin-token-abc" }),
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.ok, true);

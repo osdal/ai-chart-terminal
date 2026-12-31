@@ -11,7 +11,6 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.writeFileSync(VERSION_FILE, "2026.12.28.100000\n");
 process.env.UPDATES_DATA_DIR = DATA_DIR;
 process.env.APP_VERSION_FILE = VERSION_FILE;
-process.env.SETTINGS_PASSWORD = "Test-Password-123";
 process.env.SETTINGS_ADMIN_TOKEN = "admin-token-abc";
 delete process.env.UPDATE_API_URL;
 delete process.env.PRO_BILLING_API_URL;

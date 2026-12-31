@@ -22,12 +22,13 @@ import { BOT_ENV } from "../botPaths";
 import { restartRunningBots } from "./bots";
 import {
   clearSettingsSession,
-  isSettingsAuthenticated,
+  isAdminAuthenticated,
   issueSettingsSession,
   requireSettingsAuth,
-  settingsAuthConfigured,
-  verifySettingsCredential,
+  settingsAdminConfigured,
+  verifyAdminToken,
 } from "../lib/settingsAuth";
+import { getTelegramRegistration } from "../lib/telegramRegistration";
 
 const router = Router();
 
@@ -98,23 +99,60 @@ function recordLoginFailure(key: string): void {
   }
 }
 
-router.get("/session", (req, res) => {
-  const configured = settingsAuthConfigured();
+router.get("/session", async (req, res) => {
+  if (SITE_ADMIN_MODE) {
+    const configured = settingsAdminConfigured();
+    res.json({
+      configured,
+      authenticated: configured && isAdminAuthenticated(req),
+      hostedSite: true,
+      mode: "admin",
+      env: BOT_ENV,
+    });
+    return;
+  }
+  // Локальная установка: доступ определяется привязкой installation_id к
+  // Telegram в сервисе регистрации. ?refresh=1 — принудительно обновить статус.
+  const force = req.query?.refresh === "1" || req.query?.refresh === "true";
+  const access = await getTelegramRegistration({ force });
   res.json({
-    configured,
-    authenticated: configured && isSettingsAuthenticated(req),
-    hostedSite: SITE_ADMIN_MODE,
+    configured: true,
+    authenticated: access.active,
+    hostedSite: false,
+    mode: "telegram",
     env: BOT_ENV,
+    registration: {
+      installation_id: access.installation_id,
+      registered: access.registered,
+      active: access.active,
+      username: access.user?.telegram_username ?? null,
+      first_name: access.user?.first_name ?? null,
+      telegram_id: access.user?.telegram_id ?? null,
+      status: access.user?.status ?? null,
+      checked_at: access.checked_at,
+      source: access.source,
+      error: access.error,
+    },
   });
 });
 
 router.post("/login", (req, res) => {
   if (!jsonOnly(req, res)) return;
-  if (!settingsAuthConfigured()) {
+  if (!SITE_ADMIN_MODE) {
+    res.status(410).json({
+      ok: false,
+      code: "password_login_disabled",
+      error:
+        "Вход по паролю отключён. Доступ к настройкам открывается после регистрации через Telegram.",
+    });
+    return;
+  }
+  if (!settingsAdminConfigured()) {
     res.status(503).json({
       ok: false,
+      code: "settings_not_configured",
       error:
-        "Пароль настроек не задан. Добавьте SETTINGS_PASSWORD в .env.live и перезапустите API.",
+        "Токен администратора не задан. Добавьте SETTINGS_ADMIN_TOKEN в .env.live и перезапустите API.",
     });
     return;
   }
@@ -126,10 +164,15 @@ router.post("/login", (req, res) => {
     });
     return;
   }
-  const password = typeof req.body?.password === "string" ? req.body.password : "";
-  if (!verifySettingsCredential(password)) {
+  const credential =
+    typeof req.body?.token === "string"
+      ? req.body.token
+      : typeof req.body?.password === "string"
+        ? req.body.password
+        : "";
+  if (!verifyAdminToken(credential)) {
     recordLoginFailure(key);
-    res.status(401).json({ ok: false, error: "Неверный пароль." });
+    res.status(401).json({ ok: false, error: "Неверный токен администратора." });
     return;
   }
   loginAttempts.delete(key);
