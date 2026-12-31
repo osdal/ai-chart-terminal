@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { logger } from "./lib/logger";
 import { GridOrderError } from "./lib/gridErrors";
 import { assertNotBanned, fallbackBanUntil, parseBanUntilMs, recordBan } from "./lib/binanceBan";
+import { envFilePath, readEnvFileEntry } from "./lib/settingsStore";
 
 export { GridOrderError };
 
@@ -20,9 +21,21 @@ export const SYMBOL_RE = /^[A-Z0-9]{2,20}USDT$/;
 
 export type LevelSide = "BUY" | "SELL";
 
+/**
+ * Binance-ключи текущего окружения. Сначала читаем .env.<BOT_ENV> (файл
+ * смонтирован в оба контейнера): ключи Testnet, сохранённые из live-дашборда,
+ * попадают в файл и подхватываются api-testnet без перезапуска. Пустое значение
+ * в файле — явное удаление ключа, оно перекрывает старое значение process.env.
+ */
+function binanceEnvValue(name: "BINANCE_API_KEY" | "BINANCE_API_SECRET"): string {
+  const entry = readEnvFileEntry(envFilePath(), name);
+  if (entry.present) return entry.value.trim();
+  return String(process.env[name] || "").trim();
+}
+
 export function getBinanceEnv() {
-  const apiKey = process.env.BINANCE_API_KEY || "";
-  const apiSecret = process.env.BINANCE_API_SECRET || "";
+  const apiKey = binanceEnvValue("BINANCE_API_KEY");
+  const apiSecret = binanceEnvValue("BINANCE_API_SECRET");
   const testnetRaw = process.env.BINANCE_TESTNET;
   const testnetConfigured = testnetRaw !== undefined && String(testnetRaw).trim() !== "";
   const testnet = String(testnetRaw).toLowerCase() === "true";

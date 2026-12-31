@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db, botsTable } from "@workspace/db";
 import { stopAllBotProcesses, reloadConfigsFromYaml } from "./bots";
+import { getBinanceEnv } from "../grid-orders-lib";
 
 const router = Router();
 
@@ -42,8 +43,7 @@ router.post("/", async (_req, res) => {
 router.post("/cancel-orders/:symbol", async (req, res) => {
   try {
     const symbol = req.params.symbol.toUpperCase();
-    const api_key = process.env.BINANCE_API_KEY;
-    const api_secret = process.env.BINANCE_API_SECRET;
+    const { apiKey: api_key, apiSecret: api_secret } = getBinanceEnv();
     if (!api_key || !api_secret) {
       return res.status(500).json({ error: "Binance API keys not configured" });
     }

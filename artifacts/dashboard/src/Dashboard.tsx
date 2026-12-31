@@ -8,7 +8,7 @@ import RegistrationCard from "./RegistrationCard";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { getTradingEnv } from "./lib/envMode";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
-import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchOpenLimitOrders, cancelOpenLimitOrder, type OpenLimitOrder, type LimitOrderDialogPrefill, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
+import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, fetchExchangePositions, type ExchangePosition, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchOpenLimitOrders, cancelOpenLimitOrder, type OpenLimitOrder, type LimitOrderDialogPrefill, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -761,12 +761,117 @@ function BotsTable({
   );
 }
 
+// ── Exchange Positions ───────────────────────────────────────────────────────
+
+/**
+ * Реальные открытые позиции на бирже (GET /live/positions). Показывает и те,
+ * что открыты напрямую в терминале/на сайте Binance — их бот не ведёт, поэтому
+ * в сделках дашборда их нет; такие строки помечаются «вне бота».
+ */
+function ExchangePositionsPanel({
+  positions,
+  error,
+  env,
+  trackedSymbols,
+}: {
+  positions: ExchangePosition[] | null;
+  error: string | null;
+  env: "live" | "testnet";
+  trackedSymbols: Set<string>;
+}) {
+  if (positions === null && !error) return null;
+  const totalUpnl = (positions || []).reduce((s, p) => s + (Number(p.upnl) || 0), 0);
+  return (
+    <Card className="border border-[#2b3440] bg-[#161b22]">
+      <CardHeader className="px-4 pb-2 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CardTitle className="text-base text-[#e6edf3]">Позиции на бирже</CardTitle>
+            <Badge variant="outline" className="px-1.5 py-0 text-[10px] uppercase">
+              {env === "live" ? "Live" : "Testnet"}
+            </Badge>
+            {positions && (
+              <span className="text-xs text-[#8b949e]">{positions.length} откр.</span>
+            )}
+          </div>
+          {positions && positions.length > 0 && (
+            <span className={`font-mono text-xs ${totalUpnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+              uPnL {totalUpnl >= 0 ? "+" : ""}{fmt(totalUpnl, 4)} USDT
+            </span>
+          )}
+        </div>
+      </CardHeader>
+      <CardContent className="px-4 pb-4">
+        {error ? (
+          <div className="text-xs text-[#8b949e]">{error}</div>
+        ) : !positions || positions.length === 0 ? (
+          <div className="text-xs text-[#8b949e]">На бирже нет открытых позиций.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Символ</TableHead>
+                  <TableHead>Сторона</TableHead>
+                  <TableHead className="text-right">Кол-во</TableHead>
+                  <TableHead className="text-right">Вход</TableHead>
+                  <TableHead className="text-right">Mark</TableHead>
+                  <TableHead className="text-right">Плечо</TableHead>
+                  <TableHead className="text-right">Маржа, $</TableHead>
+                  <TableHead className="text-right">uPnL, USDT</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {positions.map((p) => {
+                  const tracked = trackedSymbols.has(p.symbol);
+                  return (
+                    <TableRow key={`${p.symbol}-${p.side}`}>
+                      <TableCell className="font-mono text-xs text-[#e6edf3]">
+                        {p.symbol}
+                        {!tracked && (
+                          <Badge
+                            variant="outline"
+                            className="ml-2 border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-300"
+                            title="Позиция открыта на бирже напрямую (не через бота и не из дашборда) — бот её не ведёт."
+                          >
+                            вне бота
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={p.side === "LONG" ? "default" : "destructive"} className="px-1.5 py-0 text-[10px]">
+                          {p.side}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs">{p.qty}</TableCell>
+                      <TableCell className="text-right font-mono text-xs">${fmtPrice(p.entry_price)}</TableCell>
+                      <TableCell className="text-right font-mono text-xs">${fmtPrice(p.mark_price)}</TableCell>
+                      <TableCell className="text-right font-mono text-xs">{p.leverage}x</TableCell>
+                      <TableCell className="text-right font-mono text-xs">${fmt(p.margin, 2)}</TableCell>
+                      <TableCell className={`text-right font-mono text-xs font-semibold ${p.upnl >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                        {p.upnl >= 0 ? "+" : ""}{fmt(p.upnl, 4)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ── Stats Row ────────────────────────────────────────────────────────────────
 
-function StatsRow({ stats, account }: { stats: Stats[]; account: AccountSnapshot }) {
+function StatsRow({ stats, account, exchangePositions }: { stats: Stats[]; account: AccountSnapshot; exchangePositions: ExchangePosition[] | null }) {
   const totalPnl = stats.reduce((s, x) => s + x.total_pnl, 0);
   const totalTrades = stats.reduce((s, x) => s + x.total, 0);
   const totalWins = stats.reduce((s, x) => s + x.wins, 0);
+  // Счётчик открытых позиций — с биржи (реальные позиции, включая открытые
+  // вне ботов); если биржа недоступна, показываем число открытых сделок из БД.
+  const openPositionsCount = exchangePositions ? exchangePositions.length : account.open_trades;
 
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4 xl:grid-cols-8">
@@ -774,7 +879,7 @@ function StatsRow({ stats, account }: { stats: Stats[]; account: AccountSnapshot
         { icon: <Wallet className="w-4 h-4" />, label: "Баланс (биржа)", value: account.wallet > 0 ? `$${fmt(account.wallet, 2)}` : "—", color: "text-[#e6edf3]" },
         { icon: <DollarSign className="w-4 h-4" />, label: "Total PnL", value: `${totalPnl >= 0 ? "+" : ""}${fmt(totalPnl, 2)} USDT`, color: totalPnl >= 0 ? "text-emerald-400" : "text-red-400" },
         { icon: <TrendingUp className="w-4 h-4" />, label: "Открытый PnL", value: `${account.upnl >= 0 ? "+" : ""}${fmt(account.upnl, 3)} USDT`, color: account.upnl >= 0 ? "text-emerald-400" : "text-red-400" },
-        { icon: <Layers className="w-4 h-4" />, label: "Открытые позиции", value: String(account.open_trades), color: account.open_trades > 0 ? "text-emerald-300" : "text-[#e6edf3]" },
+        { icon: <Layers className="w-4 h-4" />, label: "Открытые позиции", value: String(openPositionsCount), color: openPositionsCount > 0 ? "text-emerald-300" : "text-[#e6edf3]" },
         { icon: <Coins className="w-4 h-4" />, label: "Маржа всего", value: account.margin > 0 ? `$${fmt(account.margin, 3)}` : "—", color: "text-[#e6edf3]" },
         { icon: <BarChart2 className="w-4 h-4" />, label: "Total Trades", value: String(totalTrades), color: "text-[#e6edf3]" },
         { icon: <TrendingUp className="w-4 h-4" />, label: "Win Rate", value: totalTrades ? `${((totalWins / totalTrades) * 100).toFixed(1)}%` : "—", color: "text-[#e6edf3]" },
@@ -1717,6 +1822,10 @@ export default function Dashboard() {
   const [allTradesRaw, setAllTradesRaw] = useState<Trade[]>([]);
   const [stats, setStats] = useState<Stats[]>([]);
   const [account, setAccount] = useState<AccountSnapshot>({ wallet: 0, upnl: 0, margin: 0, open_trades: 0 });
+  // Реальные позиции на бирже (GET /live/positions): null — нет ключей/ошибка,
+  // [] — ключи есть, открытых позиций нет.
+  const [exchangePositions, setExchangePositions] = useState<ExchangePosition[] | null>(null);
+  const [exchangePositionsError, setExchangePositionsError] = useState<string | null>(null);
   const [reverseCounts, setReverseCounts] = useState<Record<string, number[]>>({});
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
@@ -1755,6 +1864,14 @@ export default function Dashboard() {
   const lastReverse = reverseRecent[0] || null;
   // Режим выбирается в /settings (cookie bot_env) и читается vite-прокси /api.
   const IS_LIVE = getTradingEnv() === "live";
+  // Символы, по которым позиция уже ведётся ботом или сделкой из дашборда.
+  const trackedPositionSymbols = new Set<string>();
+  for (const t of allTradesRaw) {
+    if (t.is_open && t.status !== "rejected" && t.symbol) trackedPositionSymbols.add(t.symbol);
+  }
+  for (const b of bots) {
+    if (b.position && Math.abs(Number(b.position.remaining_qty) || 0) > 0) trackedPositionSymbols.add(b.symbol);
+  }
   // Символ, для которого открыт диалог ручной сделки. null — диалог закрыт.
   // Сам диалог ничего не переоткрывает после TP/SL: это только явное действие.
   // Сохраняем открытый символ, чтобы возврат на вкладку после перезагрузки
@@ -1827,7 +1944,7 @@ export default function Dashboard() {
       const tradeSymbol = selectedSymbol === "all" ? undefined : selectedSymbol;
       // Запросы независимы: падение ЛЮБОГО из трёх раньше оставляло setBots
       // невызванным — дашборд показывал ноль карточек при живом API.
-      const [b, t, s, rev, dd] = await Promise.allSettled([
+      const [b, t, s, rev, dd, ep] = await Promise.allSettled([
         fetchBots(),
         fetchTrades(tradeSymbol, 1000),
         fetchStats(),
@@ -1836,6 +1953,8 @@ export default function Dashboard() {
         fetchTrades(undefined, 1000),
         // Баланс и плавающий PnL с биржи (для верхних карточек).
         fetchDrawdown(),
+        // Реальные открытые позиции на бирже (включая открытые вне ботов).
+        fetchExchangePositions(),
       ]);
       if (b.status === "fulfilled" && Array.isArray(b.value)) {
         setBots(b.value);
@@ -1864,6 +1983,16 @@ export default function Dashboard() {
         }));
       } else {
         console.error("[dashboard] не удалось загрузить /live/drawdown", dd.reason);
+      }
+      if (ep.status === "fulfilled" && ep.value && ep.value.ok) {
+        setExchangePositions(Array.isArray(ep.value.positions) ? ep.value.positions : []);
+        setExchangePositionsError(null);
+      } else if (ep.status === "fulfilled") {
+        setExchangePositions(null);
+        setExchangePositionsError(ep.value?.error || "Не удалось получить позиции с биржи");
+      } else {
+        setExchangePositions(null);
+        setExchangePositionsError(String(ep.reason || "Нет связи с API"));
       }
       if (t.status === "fulfilled") {
         const allTrades = Array.isArray(t.value?.trades) ? t.value.trades : [];
@@ -2610,7 +2739,14 @@ export default function Dashboard() {
         </div>
       ) : (
         <div className="space-y-6">
-          <StatsRow stats={stats} account={account} />
+          <StatsRow stats={stats} account={account} exchangePositions={exchangePositions} />
+
+          <ExchangePositionsPanel
+            positions={exchangePositions}
+            error={exchangePositionsError}
+            env={IS_LIVE ? "live" : "testnet"}
+            trackedSymbols={trackedPositionSymbols}
+          />
 
           <LicensePanel license={license} onChange={setLicense} />
 

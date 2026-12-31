@@ -440,7 +440,20 @@ async function liveAccount(): Promise<LiveAccount> {
   return getLiveAccount();
 }
 
-type LivePosition = { symbol: string; amt: number; upnl: number; lossPct: number };
+type LivePosition = {
+  symbol: string;
+  side: "LONG" | "SHORT";
+  amt: number;
+  qty: number;
+  entry_price: number;
+  mark_price: number;
+  upnl: number;
+  leverage: number;
+  notional: number;
+  margin: number;
+  liquidation_price: number | null;
+  lossPct: number;
+};
 
 // Список открытых позиций с per-position просадкой (lossPct = -upnl/wallet*100).
 async function livePositions(wallet: number): Promise<LivePosition[]> {
@@ -452,7 +465,25 @@ async function livePositions(wallet: number): Promise<LivePosition[]> {
     if (Math.abs(amt) < 1e-12) continue;
     const upnl = Number(p?.unRealizedProfit ?? 0) || 0;
     const lossPct = wallet > 0 ? (-upnl / wallet) * 100 : 0;
-    out.push({ symbol: String(p?.symbol || ""), amt, upnl, lossPct });
+    const entry = Number(p?.entryPrice ?? 0) || 0;
+    const mark = Number(p?.markPrice ?? 0) || 0;
+    const leverage = Number(p?.leverage ?? 0) || 0;
+    const notionalRaw = Math.abs(Number(p?.notional ?? 0) || 0) || Math.abs(amt) * mark;
+    const liq = Number(p?.liquidationPrice ?? 0) || 0;
+    out.push({
+      symbol: String(p?.symbol || ""),
+      side: amt > 0 ? "LONG" : "SHORT",
+      amt,
+      qty: Math.abs(amt),
+      entry_price: entry,
+      mark_price: mark,
+      upnl,
+      leverage,
+      notional: notionalRaw,
+      margin: leverage > 0 ? notionalRaw / leverage : 0,
+      liquidation_price: liq > 0 ? liq : null,
+      lossPct,
+    });
   }
   return out;
 }
@@ -643,6 +674,43 @@ router.post("/open-orders/cancel", async (req, res) => {
     });
   } catch (e) {
     res.json({ ok: false, error: friendlyBinanceOrderError(e) });
+  }
+});
+
+// GET /live/positions — реальные открытые позиции на бирже (Binance Futures),
+// включая открытые напрямую в терминале/на сайте биржи, а не только боты.
+router.get("/positions", async (_req, res) => {
+  const { apiKey, apiSecret } = getBinanceEnv();
+  if (!apiKey || !apiSecret) {
+    res.json({ ok: false, env: BOT_ENV, positions: [], error: missingBinanceKeysMessage() });
+    return;
+  }
+  try {
+    await syncBinanceTime();
+    const acct = await liveAccount();
+    const positions = await livePositions(acct.wallet);
+    res.json({
+      ok: true,
+      env: BOT_ENV,
+      positions: positions.map((p) => ({
+        symbol: p.symbol,
+        side: p.side,
+        qty: p.qty,
+        entry_price: p.entry_price,
+        mark_price: p.mark_price,
+        upnl: p.upnl,
+        leverage: p.leverage,
+        notional: p.notional,
+        margin: p.margin,
+        liquidation_price: p.liquidation_price,
+        roe_pct: p.entry_price > 0 && p.qty > 0 && p.leverage > 0
+          ? (p.upnl / ((p.entry_price * p.qty) / p.leverage)) * 100
+          : 0,
+      })),
+      fetched_at: new Date().toISOString(),
+    });
+  } catch (e) {
+    res.json({ ok: false, env: BOT_ENV, positions: [], error: friendlyBinanceOrderError(e) });
   }
 });
 

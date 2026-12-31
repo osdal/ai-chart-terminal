@@ -613,6 +613,32 @@ export async function fetchOpenTradesCount(): Promise<{ count: number }> {
   return apiFetch(`${API}/trades/count-open`);
 }
 
+/** Реальная открытая позиция на бирже Binance Futures (не обязательно из бота). */
+export interface ExchangePosition {
+  symbol: string;
+  side: "LONG" | "SHORT";
+  qty: number;
+  entry_price: number;
+  mark_price: number;
+  upnl: number;
+  leverage: number;
+  notional: number;
+  margin: number;
+  liquidation_price: number | null;
+  roe_pct: number;
+}
+
+/** Позиции с биржи: включая открытые вручную в терминале/на сайте Binance. */
+export async function fetchExchangePositions(): Promise<{
+  ok: boolean;
+  env: string;
+  positions: ExchangePosition[];
+  error?: string;
+  fetched_at?: string;
+}> {
+  return apiFetch(`${API}/live/positions`);
+}
+
 export interface TradeLegView {
   id: number;
   trade_id: number;

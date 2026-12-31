@@ -3,6 +3,7 @@ import { db, tradesTable, tradeLegsTable } from "@workspace/db";
 import { and, eq, desc, sql, isNull } from "drizzle-orm";
 import { botsTable } from "@workspace/db/schema";
 import { chargeTradeCommission } from "../lib/clientAccount";
+import { getBinanceEnv } from "../grid-orders-lib";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -582,8 +583,7 @@ router.post("/", async (req, res) => {
 // POST /trades/sync-closed — синхронизировать закрытые позиции с биржей
 router.post("/sync-closed", async (_req, res) => {
   try {
-    const API_KEY = process.env.BINANCE_API_KEY || "";
-    const API_SECRET = process.env.BINANCE_API_SECRET || "";
+    const { apiKey: API_KEY, apiSecret: API_SECRET, baseUrl: BASE_URL } = getBinanceEnv();
     
     if (!API_KEY || !API_SECRET) {
       return res.status(400).json({ error: "BINANCE_API_KEY and BINANCE_API_SECRET not configured" });
@@ -598,7 +598,6 @@ router.post("/sync-closed", async (_req, res) => {
 
     // Получаем текущие позиции с биржи
     const crypto = await import("crypto");
-    const BASE_URL = "https://fapi.binance.com";
     
     function sign(params: Record<string, string | number>): string {
       const qs = Object.entries(params).map(([k, v]) => `${k}=${v}`).join("&");
