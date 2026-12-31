@@ -100,12 +100,14 @@ export default function RegistrationCard({
   };
 
   const registered = status?.registered ?? false;
+  const blocked =
+    registered && !!status?.user && status.user.status.toLowerCase() !== "active";
   const username = status?.user?.telegram_username ?? null;
   const licActive = status?.license.active ?? false;
   const daysLeft = status?.license.days_left ?? 0;
   const paidUntil = status?.license.paid_until ?? null;
 
-  if (hideWhenRegistered && registered) return null;
+  if (hideWhenRegistered && registered && !blocked) return null;
 
   return (
     <Card className="border border-[#2b3440] bg-[#161b22]">
@@ -186,16 +188,18 @@ export default function RegistrationCard({
           {!loading && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
               <span className="flex items-center gap-1">
-                {registered ? (
+                {registered && !blocked ? (
                   <CheckCircle2 className="h-3 w-3 text-emerald-400" />
                 ) : (
-                  <AlertTriangle className="h-3 w-3 text-amber-400" />
+                  <AlertTriangle className={`h-3 w-3 ${blocked ? "text-red-400" : "text-amber-400"}`} />
                 )}
-                {registered
-                  ? username
-                    ? `Зарегистрирован через Telegram: @${username}`
-                    : "Зарегистрирован через Telegram"
-                  : "Ещё не зарегистрирован"}
+                {!registered
+                  ? "Ещё не зарегистрирован"
+                  : blocked
+                    ? "Аккаунт Telegram заблокирован"
+                    : username
+                      ? `Зарегистрирован через Telegram: @${username}`
+                      : "Зарегистрирован через Telegram"}
               </span>
               {status && (
                 <span className="flex items-center gap-1">
@@ -218,9 +222,15 @@ export default function RegistrationCard({
             </div>
           )}
 
-          {registered && !loading && (
+          {registered && !blocked && !loading && (
             <div className="mt-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
               Регистрация завершена. Доступ к настройкам бота открыт.
+            </div>
+          )}
+
+          {blocked && !loading && (
+            <div className="mt-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              Доступ к настройкам закрыт: аккаунт Telegram заблокирован.
             </div>
           )}
 
