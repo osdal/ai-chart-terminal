@@ -124,6 +124,22 @@ for c in python3 python; do "$c" -c "" >/dev/null 2>&1 && { PY="$c"; break; }; d
 
 die() { printf '\033[31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
+# Docker Desktop при bind-mount отсутствующего файла .env* создаёт на его месте
+# каталог. Тогда cp кладёт шаблон внутрь каталога, а Python не может открыть
+# .env.live как файл (PermissionError/IsADirectoryError). Убираем такой каталог
+# в резервную копию, чтобы установщик создал нормальный файл.
+backup_env_dir() {
+  local path="$1"
+  if [ -d "$path" ]; then
+    local backup="${path}.dir-backup"
+    rm -rf "$backup"
+    if ! mv "$path" "$backup" 2>/dev/null; then
+      rm -rf "$path"
+    fi
+    echo "ВНИМАНИЕ: $path был каталогом (создан Docker при отсутствии файла), перенесён в $backup"
+  fi
+}
+
 echo "=== Trading AI Bot — установка (${EDITION}) ==="
 
 # ---------- 0. Проверки ----------
@@ -199,7 +215,7 @@ else
 fi
 
 # ---------- 4. .env.live и ключи ----------
-# ---------- 4. .env.live и ключи ----------
+backup_env_dir .env.live
 if [ ! -f .env.live ]; then
   cp .env.live.example .env.live
   chmod 600 .env.live 2>/dev/null || true
@@ -254,6 +270,7 @@ for name in BINANCE_API_KEY BINANCE_API_SECRET GEMINI_API_KEY; do
 done
 
 # .env.testnet: копия .env.live с тестnet-путями (ключи/пароль уже обработаны).
+backup_env_dir .env.testnet
 if [ ! -f .env.testnet ]; then
   cp .env.live .env.testnet
   chmod 600 .env.testnet 2>/dev/null || true
@@ -274,6 +291,9 @@ if ! grep -q '^BOT_ENV=' .env.testnet; then
 fi
 
 # ---------- 5. env-файлы дашборда ----------
+backup_env_dir artifacts/dashboard/.env
+backup_env_dir artifacts/dashboard/.env.live
+backup_env_dir artifacts/dashboard/.env.testnet
 [ -f artifacts/dashboard/.env ] || cp artifacts/dashboard/.env.example artifacts/dashboard/.env
 [ -f artifacts/dashboard/.env.live ] || cp artifacts/dashboard/.env.live.example artifacts/dashboard/.env.live
 [ -f artifacts/dashboard/.env.testnet ] || cp artifacts/dashboard/.env.testnet.example artifacts/dashboard/.env.testnet 2>/dev/null || true
