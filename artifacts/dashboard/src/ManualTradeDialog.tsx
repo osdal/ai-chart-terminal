@@ -1955,7 +1955,9 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
     setAiError(null);
     setAiParseError(null);
     setAiCopied(null);
-    setAiRec(null);
+    // Если ИИ уже рекомендовал WAIT, не снимаем блокировку до нового разбора:
+    // новая рекомендация LONG/SHORT заменит aiRec и разблокирует форму.
+    setAiRec((prev) => (prev?.direction === "WAIT" ? prev : null));
     setAiApplied(null);
     setAiBlob(null);
     setAiPrompt("");
@@ -2109,7 +2111,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
     }
     setAiRec(rec);
     if (rec.direction === "WAIT") {
-      setAiApplied(`${sourceLabel} советует воздержаться (WAIT) — форма не изменена.`);
+      setAiApplied(`${sourceLabel} рекомендует WAIT — входить не стоит. Выставление ручного ордера заблокировано.`);
       return;
     }
     if (rec.sl == null || rec.tp == null) {
@@ -2250,7 +2252,8 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
       setAiApiBusy(false);
     }
   };
-  const formValid = modeEnabled && volumeNum != null && slNum != null && tpNum != null
+  const aiWaitBlocked = aiRec?.direction === "WAIT";
+  const formValid = modeEnabled && !aiWaitBlocked && volumeNum != null && slNum != null && tpNum != null
     && limitValid
     && volumeNum > 0 && slNum > 0 && slNum < 100 && tpNum > 0 && tpNum < 100
     && !submitting && !orderBusy;
@@ -2295,7 +2298,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   };
 
   const submit = async () => {
-    if (!formValid) return;
+    if (!formValid || aiWaitBlocked) return;
     setSubmitError(null);
     setSubmitting(true);
     try {
@@ -2552,6 +2555,24 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                 График доступен всегда, но отправка ручного ордера разрешена только в глобальном режиме
                 <b> «Ручной»</b> режима флота (сейчас выбран другой режим).
               </span>
+            </div>
+          )}
+
+          {aiWaitBlocked && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-500/60 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-amber-100">
+                  ИИ рекомендует WAIT — входить не стоит
+                </div>
+                <div>
+                  Кнопки постановки ручного ордера заблокированы. Дождитесь нового AI-разбора
+                  с рекомендацией LONG или SHORT.
+                </div>
+                {aiRec?.reason && (
+                  <div className="text-[11px] text-amber-200/80">Причина: {aiRec.reason}</div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2813,9 +2834,9 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                             ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                             : aiRec.direction === "SHORT"
                               ? "border-red-500/40 bg-red-500/15 text-red-300"
-                              : "border-[#3b4656] bg-[#21262d] text-[#c9d1d9]"
+                              : "border-amber-500/50 bg-amber-500/15 text-amber-300"
                         }`}>
-                          {aiRec.direction}
+                          {aiRec.direction === "WAIT" ? "WAIT — не входить" : aiRec.direction}
                         </span>
                       )}
                     </div>
@@ -2853,10 +2874,17 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                       </div>
                     )}
                     {aiApplied && (
-                      <div className="rounded-md border border-emerald-700/60 bg-emerald-950/20 px-3 py-2 text-[11px] text-emerald-200">
-                        <CheckCircle2 className="mr-1 inline h-3.5 w-3.5" />
-                        {aiApplied}
-                      </div>
+                      aiWaitBlocked ? (
+                        <div className="rounded-md border border-amber-500/60 bg-amber-500/10 px-3 py-2 text-[11px] font-semibold text-amber-200">
+                          <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
+                          {aiApplied}
+                        </div>
+                      ) : (
+                        <div className="rounded-md border border-emerald-700/60 bg-emerald-950/20 px-3 py-2 text-[11px] text-emerald-200">
+                          <CheckCircle2 className="mr-1 inline h-3.5 w-3.5" />
+                          {aiApplied}
+                        </div>
+                      )
                     )}
                   </div>
                 </>
@@ -2899,8 +2927,9 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => { setOrderType("market"); clearOrderIfIdle(); }}
-                      className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition ${
+                      disabled={aiWaitBlocked}
+                      onClick={() => { if (!aiWaitBlocked) { setOrderType("market"); clearOrderIfIdle(); } }}
+                      className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                         orderType === "market"
                           ? "border-sky-400 bg-sky-500/20 text-sky-200"
                           : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-sky-600"
@@ -2910,14 +2939,16 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                     </button>
                     <button
                       type="button"
+                      disabled={aiWaitBlocked}
                       onClick={() => {
+                        if (aiWaitBlocked) return;
                         setOrderType("limit");
                         if (limitPrice.trim() === "" && currentPrice != null) {
                           setLimitPrice(fmtPrice(currentPrice));
                         }
                         clearOrderIfIdle();
                       }}
-                      className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition ${
+                      className={`rounded-lg border-2 px-3 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                         orderType === "limit"
                           ? "border-amber-400 bg-amber-500/20 text-amber-200"
                           : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-amber-600"
@@ -3008,8 +3039,9 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setSide("LONG")}
-                      className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition ${
+                      disabled={aiWaitBlocked}
+                      onClick={() => { if (!aiWaitBlocked) setSide("LONG"); }}
+                      className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                         side === "LONG"
                           ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
                           : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-emerald-600"
@@ -3019,8 +3051,9 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSide("SHORT")}
-                      className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition ${
+                      disabled={aiWaitBlocked}
+                      onClick={() => { if (!aiWaitBlocked) setSide("SHORT"); }}
+                      className={`flex items-center justify-center gap-2 rounded-lg border-2 px-3 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                         side === "SHORT"
                           ? "border-red-400 bg-red-500/20 text-red-200"
                           : "border-[#2b3440] bg-[#161b22] text-[#8b949e] hover:border-red-600"
@@ -3170,26 +3203,33 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                 size="sm"
                 onClick={() => void submit()}
                 disabled={!formValid}
-                className={side === "LONG" ? "bg-emerald-600 text-white hover:bg-emerald-500" : "bg-red-600 text-white hover:bg-red-500"}
+                title={aiWaitBlocked ? "ИИ рекомендует WAIT — выставление ордера заблокировано" : undefined}
+                className={`disabled:cursor-not-allowed disabled:opacity-50 ${
+                  aiWaitBlocked
+                    ? "bg-amber-600 text-white"
+                    : side === "LONG" ? "bg-emerald-600 text-white hover:bg-emerald-500" : "bg-red-600 text-white hover:bg-red-500"
+                }`}
               >
                 {(submitting || (orderBusy && orderResult?.stage !== "limit_placed"))
                   ? <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                   : null}
                 {submitting
                   ? "Отправка…"
-                  : orderBusy
-                    ? (order?.status === "pending"
-                        ? "Ожидание бота…"
-                        : orderResult?.stage === "limit_placed"
-                          ? "Лимит на бирже…"
-                          : "Отправка…")
-                    : orderType === "limit"
-                      ? side === "LONG"
-                        ? `Лимит LONG · $${volumeNum ?? "—"}`
-                        : `Лимит SHORT · $${volumeNum ?? "—"}`
-                      : side === "LONG"
-                        ? `Открыть LONG · $${volumeNum ?? "—"}`
-                        : `Открыть SHORT · $${volumeNum ?? "—"}`}
+                  : aiWaitBlocked && !orderBusy
+                    ? "ИИ рекомендует WAIT — ордер заблокирован"
+                    : orderBusy
+                      ? (order?.status === "pending"
+                          ? "Ожидание бота…"
+                          : orderResult?.stage === "limit_placed"
+                            ? "Лимит на бирже…"
+                            : "Отправка…")
+                      : orderType === "limit"
+                        ? side === "LONG"
+                          ? `Лимит LONG · $${volumeNum ?? "—"}`
+                          : `Лимит SHORT · $${volumeNum ?? "—"}`
+                        : side === "LONG"
+                          ? `Открыть LONG · $${volumeNum ?? "—"}`
+                          : `Открыть SHORT · $${volumeNum ?? "—"}`}
               </Button>
             </div>
 
