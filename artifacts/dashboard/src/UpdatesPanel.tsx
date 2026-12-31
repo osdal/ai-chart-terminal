@@ -101,6 +101,14 @@ export default function UpdatesPanel({ hostedSite }: { hostedSite: boolean }) {
     void loadStatus();
   }, [loadStatus]);
 
+  // Пока страница открыта, периодически обновляем статус (версия на сайте,
+  // heartbeat агента), чтобы кнопка «Обновить» появлялась без перезагрузки.
+  useEffect(() => {
+    if (hostedSite) return;
+    const timer = window.setInterval(() => void loadStatus(true), 15000);
+    return () => window.clearInterval(timer);
+  }, [hostedSite, loadStatus]);
+
   const pollActive = Boolean(
     !hostedSite &&
       (status?.checking ||
@@ -380,7 +388,11 @@ export default function UpdatesPanel({ hostedSite }: { hostedSite: boolean }) {
                   ) : (
                     <Download className="mr-1.5 h-3.5 w-3.5" />
                   )}
-                  {installInProgress ? "Установка…" : "Скачать и установить"}
+                  {installInProgress
+                    ? "Установка…"
+                    : status.latestVersion
+                      ? `Обновить до ${status.latestVersion}`
+                      : "Обновить"}
                 </Button>
               )}
             </div>

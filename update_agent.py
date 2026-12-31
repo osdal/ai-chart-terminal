@@ -39,7 +39,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-AGENT_VERSION = "1.0.0"
+AGENT_VERSION = "1.1.0"
 ARCHIVE_ROOT = "ai-chart-terminal"
 DEFAULT_UPDATE_API_URL = "https://ai-chart.duckdns.org/pro-api"
 ALLOWED_DOTENV = {".env.example", ".env.live.example", ".env.testnet.example"}

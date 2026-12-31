@@ -44,6 +44,33 @@ APP_DIR="$(pwd -P)"
 
 # Ярлык на рабочем столе создаётся/обновляется при каждой установке, чтобы
 # после переустановки в другую папку он указывал на актуальный start.bat/start.sh.
+# Запуск хост-агента обновлений. В Git Bash на Windows nohup-процесс
+# завершается вместе с консолью установщика, поэтому на Windows агент
+# запускается отдельным скрытым процессом через PowerShell.
+start_update_agent() {
+  [ -f update_agent.py ] || return 0
+  local py_cmd="${PY:-python3}" py_win="" app_win=""
+  case "$(uname -s 2>/dev/null || true)" in
+    MINGW*|MSYS*|CYGWIN*)
+      py_win="$(command "$py_cmd" -c "import sys; print(sys.executable)" 2>/dev/null | tr -d '\r')" || true
+      if command -v cygpath >/dev/null 2>&1; then
+        app_win="$(cygpath -w "$APP_DIR")"
+      fi
+      [ -n "$app_win" ] || app_win="$APP_DIR"
+      if [ -n "$py_win" ] && command -v powershell.exe >/dev/null 2>&1; then
+        if UPDATE_AGENT_PY="$py_win" UPDATE_AGENT_DIR="$app_win" powershell.exe -NoProfile -ExecutionPolicy Bypass -Command '
+$ErrorActionPreference = "Stop"
+Start-Process -FilePath $env:UPDATE_AGENT_PY -ArgumentList "update_agent.py" -WorkingDirectory $env:UPDATE_AGENT_DIR -WindowStyle Hidden
+' >/dev/null 2>&1; then
+          return 0
+        fi
+      fi
+      ;;
+  esac
+  nohup "$py_cmd" update_agent.py >/dev/null 2>&1 &
+  return 0
+}
+
 update_desktop_shortcut() {
   case "$(uname -s 2>/dev/null || true)" in
     MINGW*|MSYS*|CYGWIN*)
@@ -67,6 +94,36 @@ $s.TargetPath = $target
 $s.WorkingDirectory = $app
 $s.Description = "AI Chart Terminal"
 $s.Save()
+# Автозапуск агента обновлений при входе в Windows (скрытый процесс pythonw),
+# чтобы кнопка «Обновить» в /settings работала и без запуска ярлыка.
+try {
+  $startup = [Environment]::GetFolderPath("Startup")
+  if ([string]::IsNullOrWhiteSpace($startup)) { $startup = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup" }
+  if ((Test-Path -LiteralPath $startup) -and (Test-Path -LiteralPath (Join-Path $app "update_agent.py"))) {
+    $python = $null
+    foreach ($c in @("python", "python3")) {
+      $cmd = Get-Command $c -ErrorAction SilentlyContinue
+      if ($cmd -and $cmd.Source) { $python = $cmd.Source; break }
+    }
+    if ($python) {
+      $pythonw = Join-Path (Split-Path $python -Parent) "pythonw.exe"
+      $al = Join-Path $startup "AI Chart Terminal Updater.lnk"
+      if (Test-Path -LiteralPath $al) { Remove-Item -Force -LiteralPath $al -ErrorAction SilentlyContinue }
+      $a = (New-Object -ComObject WScript.Shell).CreateShortcut($al)
+      if (Test-Path -LiteralPath $pythonw) {
+        $a.TargetPath = $pythonw
+      } else {
+        $a.TargetPath = $python
+        $a.WindowStyle = 7
+      }
+      $q = [char]34
+      $a.Arguments = $q + (Join-Path $app "update_agent.py") + $q
+      $a.WorkingDirectory = $app
+      $a.Description = "AI Chart Terminal update agent"
+      $a.Save()
+    }
+  }
+} catch { }
 ' >/dev/null 2>&1 || { echo "ВНИМАНИЕ: не удалось обновить ярлык на рабочем столе."; return 0; }
       echo "Ярлык на рабочем столе обновлён: $APP_DIR\\start.bat"
       return 0
@@ -338,7 +395,7 @@ docker compose --profile testnet up -d --build api-live dashboard-live api-testn
 # не создаёт второй экземпляр (проверка по heartbeat).
 if [ -f update_agent.py ]; then
   echo "Запуск агента обновлений (logs/update_agent.log)..."
-  nohup python3 update_agent.py >/dev/null 2>&1 &
+  start_update_agent
 fi
 
 update_desktop_shortcut
