@@ -1300,6 +1300,8 @@ export default function SettingsPage() {
 
         {!sessionLoading && !sessionError && session?.authenticated && (
           <>
+            <UpdatesPanel hostedSite={hostedSite} />
+
             {snapshotLoading && !snapshot && (
               <Card className="border border-[#2b3440] bg-[#161b22]">
                 <CardContent className="flex items-center gap-2 px-4 py-6 text-sm text-[#8b949e]">
@@ -1701,8 +1703,6 @@ export default function SettingsPage() {
                     )}
                   </CardContent>
                 </Card>
-
-                <UpdatesPanel hostedSite={hostedSite} />
 
                 <BotSettingsPanel
                   snapshot={snapshot}
