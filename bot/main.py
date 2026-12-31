@@ -1713,6 +1713,30 @@ async def _expired_cycle_profit_snapshot(
     return snap
 
 
+async def _report_position_now(tracker: PositionTracker, pos) -> None:
+    """Публикует восстановленную позицию в bots.position сразу на старте,
+    не дожидаясь закрытия свечи (иначе дашборд до 5+ минут показывает null)."""
+    if not tracker.reporter:
+        return
+    try:
+        if pos is None or not pos.remaining_qty:
+            await tracker.reporter.report_position(None)
+            return
+        await tracker.reporter.report_position({
+            "direction": pos.direction,
+            "entry_price": pos.entry_price,
+            "sl_price": pos.sl_price,
+            "tp1_price": pos.tp1_price,
+            "tp2_price": pos.tp2_price,
+            "total_qty": pos.total_qty,
+            "remaining_qty": pos.remaining_qty,
+            "tp1_hit": pos.tp1_hit,
+            "realized_pnl": pos.realized_pnl,
+        })
+    except Exception as e:
+        tracker.log.debug(f"[SYNC] position report failed: {e}")
+
+
 async def _sync_position_on_start(
     cfg, client: AsyncClient, tracker: PositionTracker,
     order_mgr: OrderManager, log, risk=None, notifier=None,
@@ -2036,6 +2060,7 @@ async def _sync_position_on_start(
         # циклу (его SL-путь запускает reverse). Досоздаём недостающую биржевую
         # защиту, чтобы позиция не осталась голой до следующей свечи.
         await _ensure_exchange_protection(order_mgr, cfg, pos, log, tracker=tracker)
+        await _report_position_now(tracker, tracker.position)
         return
 
     # 2) Fallback: state отсутствует/не совпал — пересчитываем уровни из конфига.
@@ -2121,6 +2146,7 @@ async def _sync_position_on_start(
     )
 
     await _replace_tp_sl(order_mgr, tracker.position, log, tracker=tracker)
+    await _report_position_now(tracker, tracker.position)
 
 
 async def _replace_tp_sl(order_mgr: OrderManager, pos, log, tracker=None) -> bool:

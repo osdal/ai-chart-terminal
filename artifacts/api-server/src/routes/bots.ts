@@ -22,6 +22,7 @@ import {
 import { loadClientCredentials } from "../lib/keystore";
 import { licenseBlockMessage, licenseStatus } from "../lib/license";
 import { runtimeEnvOverrides, runtimeSettingBool } from "../lib/botSettings";
+import { addDesiredBot, clearDesiredBots, removeDesiredBot } from "../lib/desiredBots";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -659,6 +660,11 @@ async function launchBotProcess(symbol: string): Promise<StartBotResult> {
     debugWrite(`${botTag} exited (code=${code} signal=${signal})`);
     try { fs.closeSync(outFd); } catch { /* ignore */ }
     botProcesses.delete(symbol);
+    // Бот завершился (самостоп/падение) — он больше не «желаемый к запуску»:
+    // иначе следующий рестарт API воскресил бы его вопреки остановке.
+    // При рестарте самого API этот обработчик не выполняется (процесс убит
+    // вместе с контейнером), поэтому desired-список сохраняется.
+    removeDesiredBot(symbol);
     await db.update(botsTable)
       .set({ is_running: false, updated_at: new Date().toISOString() })
       .where(eq(botsTable.symbol, symbol))
@@ -666,9 +672,16 @@ async function launchBotProcess(symbol: string): Promise<StartBotResult> {
   });
 
   await db.update(botsTable)
-    .set({ is_running: true, stop_reason: null, stop_requested: false, stop_source: null, updated_at: new Date().toISOString() })
+    .set({
+      is_running: true,
+      stop_reason: null,
+      stop_requested: false,
+      stop_source: null,
+      updated_at: new Date().toISOString(),
+    })
     .where(eq(botsTable.symbol, symbol));
   desiredRunning.add(symbol);
+  addDesiredBot(symbol);
 
   return { ok: true, message: `Bot ${symbol} started`, pid: proc.pid };
 }
@@ -694,6 +707,7 @@ export async function requestSoftStop(
   const proc = botProcesses.get(upper);
   const pid = proc && !proc.killed ? proc.pid : await findBotPid(upper, bot.bot_key);
   desiredRunning.delete(upper);
+  removeDesiredBot(upper);
   if (!pid) {
     await db.update(botsTable)
       .set({
@@ -708,7 +722,11 @@ export async function requestSoftStop(
   }
 
   await db.update(botsTable)
-    .set({ stop_requested: true, stop_source: source, updated_at: new Date().toISOString() })
+    .set({
+      stop_requested: true,
+      stop_source: source,
+      updated_at: new Date().toISOString(),
+    })
     .where(eq(botsTable.symbol, upper));
   return {
     ok: true,
@@ -923,6 +941,7 @@ export async function stopAllBotProcesses(): Promise<string[]> {
   }
   botProcesses.clear();
   desiredRunning.clear();
+  clearDesiredBots();
 
   // 2. Kill any stray bot processes (not tracked) by their config file,
   //    but ONLY python bot processes — never a global taskkill of all python
@@ -960,6 +979,9 @@ router.post("/stop-all", async (_req, res) => {  try {
       ...stoppedBots.map((s) => s.toUpperCase()),
       ...runningRows.map((r) => String(r.symbol).toUpperCase()),
     ])];
+    // Stop All — намеренная остановка: чистим список желаемых ботов, чтобы
+    // после рестарта API боты не были восстановлены автоматически.
+    clearDesiredBots();
     if (symbols.length > 0) {
       await db.update(botsTable)
         .set({ stop_source: "manual", updated_at: new Date().toISOString() })
@@ -1019,8 +1041,13 @@ router.post("/:symbol/kill", async (req, res) => {
     }
 
     if (!proc && !pid) {
+      removeDesiredBot(symbol);
       await db.update(botsTable)
-        .set({ is_running: false, stop_source: "manual", updated_at: new Date().toISOString() })
+        .set({
+          is_running: false,
+          stop_source: "manual",
+          updated_at: new Date().toISOString(),
+        })
         .where(eq(botsTable.symbol, symbol));
       return res.json({ success: false, message: "Bot not running" });
     }
@@ -1033,8 +1060,15 @@ router.post("/:symbol/kill", async (req, res) => {
     }
 
     desiredRunning.delete(symbol);
+    removeDesiredBot(symbol);
     await db.update(botsTable)
-      .set({ is_running: false, position: null, stop_requested: false, stop_source: "manual", updated_at: new Date().toISOString() })
+      .set({
+        is_running: false,
+        position: null,
+        stop_requested: false,
+        stop_source: "manual",
+        updated_at: new Date().toISOString(),
+      })
       .where(eq(botsTable.symbol, symbol));
 
     res.json({ success: true, message: `Bot ${symbol} killed` });
@@ -1135,6 +1169,8 @@ export async function stopAllBots(): Promise<void> {
     }
     botProcesses.delete(symbol);
   }
+  desiredRunning.clear();
+  clearDesiredBots();
   // Wait for SIGTERM to take effect. 3с не хватало: обработчик только выставляет
   // asyncio.Event, а задачи спят до 60с, поэтому боты не успевали сохранить state
   // и снять ордера до SIGKILL. 8с по умолчанию, 0..30с настраивается.

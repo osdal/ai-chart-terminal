@@ -31,8 +31,15 @@ import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { reloadConfigsFromYaml, reconcileBotRunningStates, tryFindAllBotPids } from "./routes/bots";
-import { configPath, assertEnvMatchesExchange, BOT_DIR, lockPrefix } from "./botPaths";
+import {
+  reloadConfigsFromYaml,
+  reconcileBotRunningStates,
+  startBotProcess,
+  tryFindAllBotPids,
+} from "./routes/bots";
+import { configPath, assertEnvMatchesExchange, BOT_DIR, botKeyOf, lockPrefix } from "./botPaths";
+import { reconcileClaimedLimitOrders, reconcileExchangeOnStartup } from "./lib/exchangeReconcile";
+import { addDesiredBot, readDesiredBots, removeDesiredBot } from "./lib/desiredBots";
 import { checkDailyLossLimit, checkDayRollover } from "./routes/live";
 import { syncBinanceTime } from "./grid-orders-lib";
 import { cleanupStaleGateFiles } from "./lib/banFiles";
@@ -126,14 +133,15 @@ try {
   /* колонка уже есть */
 }
 
+
 /**
  * Помечает is_running=0 у ботов, чей процесс не найден, и возвращает список
- * таких символов — их затем пытается поднять autoRestartBots(). Возврат списка
- * (а не просто сброс) нужен, чтобы отличить "бот был запущен и его надо
- * вернуть" от "бот и так стоял".
+ * символов, которые были запущены и не остановлены намеренно, — их затем
+ * восстанавливает startup-восстановление после рестарта API/контейнера.
+ * Учитывает is_running и persisted-список data/desired_bots_<env>.json.
  */
 async function resetStaleRunningBots(): Promise<string[]> {
-const staleSymbols: string[] = [];
+  const staleSymbols: string[] = [];
   try {
     // ОДИН перебор процессов на весь проход. Раньше PowerShell запускался
     // ВНУТРИ цикла — по одному разу на каждого бота, т.е. O(n) вызовов
@@ -143,33 +151,47 @@ const staleSymbols: string[] = [];
       logger.warn("Could not enumerate bot processes — skipping stale reset");
       return staleSymbols;
     }
+    const desired = readDesiredBots();
     const bots = await db.select().from(botsTable);
     for (const bot of bots) {
-      if (!bot.is_running) continue;
-      const isAlive = aliveMap.has(bot.symbol.toUpperCase());
-      if (!isAlive) {
-        if (bot.stop_requested) {
-          // Пока бот доводил мягкую остановку, процесс умер (чаще всего —
-          // вместе с api-server). Считаем остановку выполненной: НЕ поднимаем
-          // бота обратно и снимаем флаг, иначе остановка молча отменяется и бот
-          // снова начинает торговать.
+      const symbol = String(bot.symbol || "").toUpperCase();
+      const wanted = bot.is_running || desired.has(symbol);
+      if (!wanted) continue;
+      // tryFindAllBotPids возвращает ключи bot_key (lowercase), а не symbol.
+      const isAlive = aliveMap.has(botKeyOf(bot.symbol, bot.bot_key));
+      if (isAlive) {
+        if (!bot.is_running) {
           await db.update(botsTable)
-            .set({
-              is_running: false,
-              stop_requested: false,
-              stop_reason: bot.stop_reason || "graceful_stop_process_exited",
-              updated_at: new Date().toISOString(),
-            })
-            .where(eq(botsTable.symbol, bot.symbol));
-          logger.info({ symbol: bot.symbol }, "Graceful stop completed after process exit — not auto-restarting");
-          continue;
+            .set({ is_running: true, updated_at: new Date().toISOString() })
+            .where(eq(botsTable.id, bot.id));
         }
-        await db.update(botsTable)
-          .set({ is_running: false, updated_at: new Date().toISOString() })
-          .where(eq(botsTable.symbol, bot.symbol));
-        logger.info({ symbol: bot.symbol }, "Reset stale bot status to stopped");
-        staleSymbols.push(bot.symbol);
+        // Процесс жив (например, рестарт только API) — сохраняем желание.
+        addDesiredBot(symbol);
+        continue;
       }
+      if (bot.stop_requested) {
+        // Пока бот доводил мягкую остановку, процесс умер (чаще всего —
+        // вместе с api-server). Считаем остановку выполненной: НЕ поднимаем
+        // бота обратно и снимаем флаг, иначе остановка молча отменяется и бот
+        // снова начинает торговать.
+        await db.update(botsTable)
+          .set({
+            is_running: false,
+            stop_requested: false,
+            stop_reason: bot.stop_reason || "graceful_stop_process_exited",
+            updated_at: new Date().toISOString(),
+          })
+          .where(eq(botsTable.id, bot.id));
+        removeDesiredBot(symbol);
+        logger.info({ symbol }, "Graceful stop completed after process exit — not auto-restarting");
+        continue;
+      }
+      await db.update(botsTable)
+        .set({ is_running: false, updated_at: new Date().toISOString() })
+        .where(eq(botsTable.id, bot.id));
+      addDesiredBot(symbol);
+      logger.info({ symbol }, "Reset stale bot status to stopped — queued for startup restore");
+      staleSymbols.push(symbol);
     }
   } catch (e) {
     logger.warn({ err: e }, "Could not reset stale bot statuses");
@@ -191,47 +213,89 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-// При старте: сброс "мёртвых" is_running -> подтягиваем конфиги из YAML ->
-// только затем слушаем порт. Ботов на старте не поднимаем: в ручном режиме
-// запускает только оператор, в авто — рейтинговый тик (autoModeTick) и
-// восстановление открытых позиций, чтобы рестарт не поднял весь флот разом.
+// При старте: сброс "мёртвых" is_running + persisted desired-список ->
+// подтягиваем конфиги из YAML -> слушаем порт -> в фоне сверяем БД/state с
+// биржей и восстанавливаем ранее запущенных ботов. Намеренно остановленные
+// боты не поднимаются.
 let stopBanMonitor: (() => void) | null = null;
 let stopLicenseMonitor: (() => void) | null = null;
 let stopUpdateMonitor: (() => void) | null = null;
-resetStaleRunningBots()
-  .then(() => reloadConfigsFromYaml())
-  .then(() => {
-    app.listen(port, (err) => {
-      if (err) {
-        logger.error({ err }, "Error listening on port");
-        process.exit(1);
+
+async function startup(): Promise<void> {
+  const staleSymbols = await resetStaleRunningBots();
+  try {
+    await reloadConfigsFromYaml();
+  } catch (e) {
+    logger.warn({ err: e }, "reloadConfigsFromYaml failed at startup — continuing with existing DB configs");
+  }
+  app.listen(port, (err) => {
+    if (err) {
+      logger.error({ err }, "Error listening on port");
+      process.exit(1);
+    }
+    logger.info({ port }, "Server listening");
+    // Авто-отмена простых ручных заявок по времени (env MANUAL_ORDER_TTL_SEC).
+    startManualOrderSweep();
+    // PRO: периодическая онлайн-проверка лицензии (Free — no-op).
+    stopLicenseMonitor = startLicenseMonitor();
+    // Локальная установка: периодическая проверка обновлений (на сайте — no-op).
+    stopUpdateMonitor = startUpdateMonitor();
+    // Мониторинг бана Binance: одно Telegram-уведомление на каждый новый ban_until_ms.
+    // Без TELEGRAM_BOT_TOKEN событие пишется в data/binance_ban_events_<env>.log.
+    stopBanMonitor = startBanMonitor();
+    // Дневной лимит убытка (только live) — проверяем раз в минуту.
+    // Тот же тик снимает дневной стоп на смене дня по Киеву и поднимает ботов.
+    void checkDayRollover();
+    setInterval(() => { void checkDailyLossLimit(); }, 60_000);
+    // Лимит просадки позиции убран из API: единственный ограничитель —
+    // глобальный max_position_loss_pct, который применяет сам бот
+    // (bot/cum_loss_cap.py). Интервал не нужен, чтобы не плодить второй порог.
+    // Синк часов с Binance (иначе подписанные запросы падают с -1021).
+    void syncBinanceTime();
+    setInterval(() => { void syncBinanceTime(); }, 300_000);
+    // Сверяем is_running с реальными процессами ботов, чтобы дашборд всегда
+    // показывал актуальный статус и давал нажать Start после падения/самостопа,
+    // даже если событие exit процесса было потеряно.
+    setInterval(() => { void reconcileBotRunningStates(); }, 30_000);
+    // Сверка с биржей и восстановление ранее запущенных ботов — после того как
+    // порт открыт, чтобы стартующие боты сразу видели API.
+    void (async () => {
+      try {
+        const rec = await reconcileExchangeOnStartup();
+        logger.info(
+          {
+            closedTrades: rec.closedTradeIds,
+            clearedBots: rec.clearedBots,
+            removedStates: rec.removedStateFiles.length,
+            errors: rec.errors.length,
+            skipped: rec.skipped,
+          },
+          "[reconcile] startup exchange reconcile finished",
+        );
+      } catch (e) {
+        logger.warn({ err: e }, "[reconcile] startup exchange reconcile failed");
       }
-      logger.info({ port }, "Server listening");
-      // Авто-отмена простых ручных заявок по времени (env MANUAL_ORDER_TTL_SEC).
-      startManualOrderSweep();
-      // PRO: периодическая онлайн-проверка лицензии (Free — no-op).
-      stopLicenseMonitor = startLicenseMonitor();
-      // Локальная установка: периодическая проверка обновлений (на сайте — no-op).
-      stopUpdateMonitor = startUpdateMonitor();
-      // Мониторинг бана Binance: одно Telegram-уведомление на каждый новый ban_until_ms.
-      // Без TELEGRAM_BOT_TOKEN событие пишется в data/binance_ban_events_<env>.log.
-      stopBanMonitor = startBanMonitor();
-      // Дневной лимит убытка (только live) — проверяем раз в минуту.
-      // Тот же тик снимает дневной стоп на смене дня по Киеву и поднимает ботов.
-      void checkDayRollover();
-      setInterval(() => { void checkDailyLossLimit(); }, 60_000);
-      // Лимит просадки позиции убран из API: единственный ограничитель —
-      // глобальный max_position_loss_pct, который применяет сам бот
-      // (bot/cum_loss_cap.py). Интервал не нужен, чтобы не плодить второй порог.
-      // Синк часов с Binance (иначе подписанные запросы падают с -1021).
-      void syncBinanceTime();
-      setInterval(() => { void syncBinanceTime(); }, 300_000);
-      // Сверяем is_running с реальными процессами ботов, чтобы дашборд всегда
-      // показывал актуальный статус и давал нажать Start после падения/самостопа,
-      // даже если событие exit процесса было потеряно.
-      setInterval(() => { void reconcileBotRunningStates(); }, 30_000);
-    });
+      if (staleSymbols.length === 0) return;
+      logger.info({ symbols: staleSymbols }, "[startup] restoring previously running bots");
+      for (const symbol of staleSymbols) {
+        try {
+          const r = await startBotProcess(symbol);
+          if (r.ok) {
+            logger.info({ symbol, pid: r.pid }, "[startup] bot restored");
+          } else {
+            logger.warn({ symbol, error: r.error, message: r.message }, "[startup] bot restore failed");
+          }
+        } catch (e) {
+          logger.warn({ symbol, err: String(e) }, "[startup] bot restore error");
+        }
+      }
+    })();
+    // Зависшие claimed-лимитные ручные заявки (ордер уже исполнился/отменён).
+    setTimeout(() => { void reconcileClaimedLimitOrders(); }, 20_000);
+    setInterval(() => { void reconcileClaimedLimitOrders(); }, 60_000);
   });
+}
+void startup();
 
 function shutdown(signal: string): void {
   logger.info({ signal }, "Shutting down");
