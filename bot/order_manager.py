@@ -39,6 +39,14 @@ _AUDIT_PATH = os.path.join("logs", BOT_ENV, "orders_audit.jsonl")
 # окне пропускается; смена параметров (переворот, пересчёт TP) сбрасывает его.
 TP_REJECT_COOLDOWN_SEC = 1800.0
 
+# Минимальный отступ биржевого backstop от виртуального SL в тиках. Нужен,
+# чтобы STOP_MARKET не встал на тот же тик, что и виртуальный SL: иначе
+# биржевой стоп исполняется раньше, чем тик бота успевает запустить reverse
+# (WLFIUSDT #31: SL=0.006585, tick=0.0001, backstop округлился в 0.0066).
+# Если безопасного запаса до ликвидации на такой отступ не хватает (крупный
+# tick при высоком плече), остаёмся на максимально безопасном тике.
+BACKSTOP_MIN_TICK_GAP = max(0, int(os.getenv("BACKSTOP_MIN_TICK_GAP", "2") or "0"))
+
 
 def _live_default_margin() -> float:
     """Глобальный дефолт маржи для live (USD, env LIVE_DEFAULT_MARGIN_USD)."""
@@ -279,6 +287,9 @@ class OrderManager:
         self._position_cache = {"value": None, "ts": 0.0, "symbol": None}
         # Кэш максимально допустимого плеча символа (bracket 1 initialLeverage).
         self._max_leverage_cache: Optional[int] = None
+        # Фактическое плечо, применённое на бирже после клампа по max leverage
+        # символа. Используется в расчёте безопасного запаса backstop.
+        self._effective_leverage: Optional[int] = None
         # Кэш equity (с нереализованным PnL) для расчёта реф-депозита backstop.
         self._equity_cache = {"value": None, "ts": 0.0}
         # Кэш ATR(%) рабочего таймфрейма для волатильностного гейта x2.
@@ -740,7 +751,23 @@ class OrderManager:
     # офлайн/забанен и виртуальный SL некому обработать. Он всегда матчится с
     # размером позиции (closePosition=true), поэтому qty в ордер не передаётся.
 
-    def _max_safe_backstop_pct(self) -> float:
+    def _active_leverage(self) -> int:
+        """Фактическое плечо символа: конфиг, зажатый биржевым максимумом."""
+        try:
+            configured = max(1, int(float(getattr(self.cfg, "leverage", 1) or 1)))
+        except (TypeError, ValueError):
+            configured = 1
+        for raw in (getattr(self, "_effective_leverage", None),
+                    getattr(self, "_max_leverage_cache", None)):
+            if raw is None:
+                continue
+            try:
+                return min(configured, max(1, int(raw)))
+            except (TypeError, ValueError):
+                continue
+        return configured
+
+    def _max_safe_backstop_pct(self, sl_dist_pct: Optional[float] = None) -> float:
         """Макс. дистанция биржевого backstop ЗА виртуальным SL (в %), ещё до ликвидации.
 
         При изолированной марже ликвидация наступает примерно на `100/leverage` %
@@ -748,18 +775,22 @@ class OrderManager:
         входа, поэтому запас «за SL» = `100/lev - mmr - sl_pct`. Берём 60% этого
         запаса: стоп обязан сработать ДО ликвидации даже при проскальзывании.
 
-        При плече 75 и sl_pct=0.5: (1.333 - 0.5 - 0.5) * 0.6 ≈ 0.20% — старый
-        фиксированный `exchange_sl_backstop_pct: 2` оказался бы за ликвидацией
-        (≈0.83%) и не защитил бы вообще ничего.
+        leverage — фактическое плечо после биржевого клампа (например, для WLFI
+        конфиг 75, но биржа даёт максимум 50). sl_dist_pct — фактическое расстояние
+        входа ноги до её виртуального SL (для ручной заявки оно может отличаться
+        от cfg.sl_pct). Если не передано — fallback на cfg.sl_pct.
         """
-        try:
-            lev = max(1, int(float(getattr(self.cfg, "leverage", 1) or 1)))
-        except (TypeError, ValueError):
-            lev = 1
-        try:
-            sl_pct = max(0.0, float(getattr(self.cfg, "sl_pct", 0.0) or 0.0))
-        except (TypeError, ValueError):
-            sl_pct = 0.0
+        lev = self._active_leverage()
+        if sl_dist_pct is None:
+            try:
+                sl_pct = max(0.0, float(getattr(self.cfg, "sl_pct", 0.0) or 0.0))
+            except (TypeError, ValueError):
+                sl_pct = 0.0
+        else:
+            try:
+                sl_pct = max(0.0, float(sl_dist_pct))
+            except (TypeError, ValueError):
+                sl_pct = 0.0
         # Типичный maintenance margin для мелкого нотионала USDT-M.
         mmr_pct = 0.5
         room = (100.0 / lev) - mmr_pct - sl_pct
@@ -767,31 +798,64 @@ class OrderManager:
             return 0.0
         return 0.6 * room
 
-    def _effective_backstop_pct(self, configured: float) -> float:
+    def _effective_backstop_pct(
+        self, configured: float, sl_dist_pct: Optional[float] = None
+    ) -> float:
         """Клампит заданный backstop до безопасного (до ликвидации) значения."""
         configured = float(configured or 0.0)
-        cap = self._max_safe_backstop_pct()
+        cap = self._max_safe_backstop_pct(sl_dist_pct=sl_dist_pct)
         if cap <= 0:
             return 0.0
         if configured <= 0:
             return cap
-        if configured > cap:
-            self.log.info(
-                f"[BACKSTOP] pct clamped {configured:.3f}% -> {cap:.3f}% "
-                f"(leverage={getattr(self.cfg, 'leverage', '?')}, "
-                f"sl_pct={getattr(self.cfg, 'sl_pct', '?')}) — иначе стоп за ликвидацией"
-            )
-            return cap
-        return configured
+        if configured <= cap:
+            return configured
+        try:
+            if sl_dist_pct is None:
+                sl_show = float(getattr(self.cfg, "sl_pct", 0.0) or 0.0)
+            else:
+                sl_show = float(sl_dist_pct)
+        except (TypeError, ValueError):
+            sl_show = 0.0
+        self.log.info(
+            f"[BACKSTOP] pct clamped {configured:.3f}% -> {cap:.3f}% "
+            f"(leverage={self._active_leverage()}, "
+            f"sl_pct={sl_show:.3f}) — иначе стоп за ликвидацией"
+        )
+        return cap
+
+    def _round_price_to_tick(
+        self, price: float, direction: str, tick: Optional[float] = None
+    ) -> float:
+        """Округление триггера backstop в тик НАРУЖУ от входа.
+
+        SHORT: вверх (ROUND_CEILING), LONG: вниз (ROUND_FLOOR). Обычный
+        ROUND_HALF_UP мог округлить триггер обратно к виртуальному SL/внутрь.
+        """
+        tick_val = float(tick if tick is not None else (self._tick_size or 0.0))
+        if tick_val <= 0:
+            return float(price)
+        d_tick = Decimal(str(tick_val))
+        # 15 значащих цифр убирают шум float-арифметики (1.005 + 2*0.0001 =
+        # 1.0052000000000001), иначе ceiling даёт лишний тик на ровной границе.
+        d_price = Decimal(f"{float(price):.15g}")
+        rounding = ROUND_CEILING if direction == "SHORT" else ROUND_FLOOR
+        steps = (d_price / d_tick).to_integral_value(rounding=rounding)
+        return float(steps * d_tick)
 
     async def _place_exchange_backstop(
         self, direction: str, sl_price: float, qty: float = 0.0,
         exact_trigger: Optional[float] = None,
+        entry_price: Optional[float] = None,
     ) -> Optional[int]:
         """Ставит широкий биржевой STOP_MARKET (closePosition=true) как safety-net.
 
         trigger = LONG: sl_price * (1 - pct/100), SHORT: sl_price * (1 + pct/100),
         где pct = cfg.exchange_sl_backstop_pct, округлённый по tickSize символа.
+        Дополнительно триггер отодвигается минимум на BACKSTOP_MIN_TICK_GAP
+        тиков от виртуального SL (в пределах безопасного запаса до ликвидации),
+        чтобы биржевой стоп не совпал с виртуальным SL на грубом tickSize.
+        entry_price нужен, чтобы считать безопасный запас по фактическому SL ноги.
         Если задан exact_trigger > 0 — ставится ровно по нему (без ±pct).
         Возвращает algoId или None. Никогда не бросает исключение.
         """
@@ -812,14 +876,28 @@ class OrderManager:
             # если он почему-то ещё жив (entry/reverse обычно уже отменили его).
             if self.backstop_algo_id:
                 await self._cancel_exchange_backstop(self.backstop_algo_id)
+            try:
+                await self._get_symbol_filters()
+            except Exception as e:
+                self.log.debug(f"[BACKSTOP] symbol filters fetch failed: {e}")
+            tick = float(self._tick_size or 0.0)
+            sl_dist_pct = None
+            try:
+                ep = float(entry_price or 0.0)
+                if ep > 0 and sl_price > 0:
+                    sl_dist_pct = abs(float(sl_price) - ep) / ep * 100.0
+            except (TypeError, ValueError):
+                sl_dist_pct = None
             pct = self._effective_backstop_pct(
-                float(getattr(self.cfg, "exchange_sl_backstop_pct", 2.0) or 0.0)
+                float(getattr(self.cfg, "exchange_sl_backstop_pct", 2.0) or 0.0),
+                sl_dist_pct=sl_dist_pct,
             )
             if pct <= 0:
                 self.log.error(
                     f"[BACKSTOP] no safe distance before liquidation "
-                    f"(leverage={getattr(self.cfg, 'leverage', '?')}, "
-                    f"sl_pct={getattr(self.cfg, 'sl_pct', '?')}) — skipping backstop"
+                    f"(leverage={self._active_leverage()}, "
+                    f"sl_pct={sl_dist_pct if sl_dist_pct is not None else getattr(self.cfg, 'sl_pct', '?')}) "
+                    f"— skipping backstop"
                 )
                 return None
             use_exact = exact_trigger is not None and exact_trigger > 0
@@ -831,7 +909,57 @@ class OrderManager:
                 trigger_raw = float(exact_trigger) if use_exact else sl_price * (1 + pct / 100)
                 side = SIDE_BUY
                 key = "short"
-            trigger_price = await self._adjust_price(trigger_raw, mode="live")
+            # Минимальный отступ в тиках от виртуального SL: иначе на грубом
+            # tickSize pct-триггер округляется в тот же тик, что и SL, и
+            # биржевой STOP_MARKET закрывает ногу раньше виртуального SL/реверса.
+            if not use_exact and tick > 0 and BACKSTOP_MIN_TICK_GAP > 0:
+                gap_raw = (
+                    sl_price - BACKSTOP_MIN_TICK_GAP * tick
+                    if direction == "LONG"
+                    else sl_price + BACKSTOP_MIN_TICK_GAP * tick
+                )
+                safe_pct = self._max_safe_backstop_pct(sl_dist_pct=sl_dist_pct)
+                safe_raw = (
+                    sl_price * (1 - safe_pct / 100.0)
+                    if direction == "LONG"
+                    else sl_price * (1 + safe_pct / 100.0)
+                )
+                gap_safe = (
+                    safe_pct > 0
+                    and (gap_raw >= safe_raw - 1e-12 if direction == "LONG"
+                         else gap_raw <= safe_raw + 1e-12)
+                )
+                if gap_safe:
+                    if direction == "LONG":
+                        trigger_raw = min(trigger_raw, gap_raw)
+                    else:
+                        trigger_raw = max(trigger_raw, gap_raw)
+                else:
+                    self.log.debug(
+                        f"[BACKSTOP] tick gap {BACKSTOP_MIN_TICK_GAP}x{tick} "
+                        f"not available before liquidation | sl={sl_price} "
+                        f"safe_pct={safe_pct:.4f}% — using pct trigger"
+                    )
+            if use_exact:
+                trigger_price = await self._adjust_price(trigger_raw, mode="live")
+            elif tick > 0:
+                trigger_price = self._round_price_to_tick(trigger_raw, direction, tick)
+            else:
+                trigger_price = await self._adjust_price(trigger_raw, mode="live")
+            # Страховка: триггер обязан быть строго ЗА виртуальным SL.
+            if not use_exact and tick > 0:
+                if direction == "LONG":
+                    max_safe = self._round_price_to_tick(sl_price, "LONG", tick)
+                    if max_safe >= sl_price:
+                        max_safe -= tick
+                    if trigger_price > max_safe:
+                        trigger_price = max_safe
+                else:
+                    min_safe = self._round_price_to_tick(sl_price, "SHORT", tick)
+                    if min_safe <= sl_price:
+                        min_safe += tick
+                    if trigger_price < min_safe:
+                        trigger_price = min_safe
             if trigger_price <= 0:
                 self.log.error(
                     f"[BACKSTOP] Computed trigger price <= 0 | raw={trigger_raw} — skipping"
@@ -903,6 +1031,8 @@ class OrderManager:
             self.log.info(
                 f"[BACKSTOP] Exchange stop placed | {direction} side={side} "
                 f"trigger={trigger_price} sl={sl_price} pct={pct}% exact={use_exact} "
+                f"tick={tick} min_tick_gap={BACKSTOP_MIN_TICK_GAP} "
+                f"entry={entry_price if entry_price is not None else '?'} "
                 f"workingType={working_type} "
                 f"qty={qty} clientAlgoId={client_algo_id} algoId={algo_id}"
             )
@@ -1126,6 +1256,7 @@ class OrderManager:
         tp1_price: float,
         tp2_price: float,
         tp1_close_pct_override: Optional[float] = None,
+        entry_price: Optional[float] = None,
     ) -> None:
         tp1_close_pct = (
             float(tp1_close_pct_override)
@@ -1176,7 +1307,9 @@ class OrderManager:
         # Широкий биржевой safety-net поверх виртуального SL (reverse-логика не
         # затрагивается: _place_sl остаётся no-op). Ставим последним, чтобы при
         # провале TP-ордеров не оставить висячий backstop без позиции в трекере.
-        await self._place_exchange_backstop(direction, sl_price, qty=total_qty)
+        await self._place_exchange_backstop(
+            direction, sl_price, qty=total_qty, entry_price=entry_price
+        )
 
     def _reverse_fee_params(self) -> Tuple[float, float, float]:
         """(f_in, f_out, p) для unified reverse-сайзинга в ДОЛЯХ (не %).
@@ -1237,8 +1370,12 @@ class OrderManager:
             p_cap_raw = (-x * ref - float(net_realized) + q * entry + fee_in) / denom
 
             sl = float(virtual_sl) if (virtual_sl and virtual_sl > 0) else 0.0
+            sl_dist_pct = None
+            if sl > 0 and entry and entry > 0:
+                sl_dist_pct = abs(sl - float(entry)) / float(entry) * 100.0
             pct_bs = self._effective_backstop_pct(
-                float(getattr(self.cfg, "exchange_sl_backstop_pct", 2.0) or 0.0)
+                float(getattr(self.cfg, "exchange_sl_backstop_pct", 2.0) or 0.0),
+                sl_dist_pct=sl_dist_pct,
             )
             if sl > 0 and new_dir == "LONG":
                 gap = sl * (1 - pct_bs / 100.0)
@@ -3017,7 +3154,9 @@ class OrderManager:
                 )
                 await self._place_sl(signal.direction, adjusted_sl, qty=qty)
                 await self._place_tp_limit(signal.direction, adjusted_tp1, qty)
-                await self._place_exchange_backstop(signal.direction, adjusted_sl, qty=qty)
+                await self._place_exchange_backstop(
+                    signal.direction, adjusted_sl, qty=qty, entry_price=entry_price
+                )
                 return entry_price, qty, tp1_price
             else:
                 order_sl = signal.sl_price
@@ -3044,6 +3183,7 @@ class OrderManager:
                     tp1_price=order_tp1,
                     tp2_price=order_tp2,
                     tp1_close_pct_override=tp1_close_pct,
+                    entry_price=entry_price,
                 )
             return entry_price, qty
 
@@ -3335,6 +3475,7 @@ class OrderManager:
 
         try:
             await self.client.futures_change_leverage(symbol=symbol, leverage=effective)
+            self._effective_leverage = effective
             self._log_leverage_clamp(configured, effective)
             return
         except BinanceAPIException as e:
@@ -3358,6 +3499,7 @@ class OrderManager:
             )
             try:
                 await self.client.futures_change_leverage(symbol=symbol, leverage=fallback)
+                self._effective_leverage = fallback
                 self._log_leverage_clamp(configured, fallback)
             except Exception as e2:
                 self.log.warning(

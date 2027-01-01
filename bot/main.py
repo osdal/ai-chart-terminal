@@ -764,7 +764,8 @@ async def _ensure_exchange_protection(order_mgr, cfg, pos, log, tracker=None) ->
         # Не даём _place_exchange_backstop отменять чужой/устаревший algoId.
         order_mgr.backstop_algo_id = None
         new_algo_id = await order_mgr._place_exchange_backstop(
-            pos.direction, pos.sl_price, qty=pos.remaining_qty
+            pos.direction, pos.sl_price, qty=pos.remaining_qty,
+            entry_price=pos.entry_price,
         )
         pos.backstop_algo_id = new_algo_id
         if new_algo_id:
@@ -1322,15 +1323,21 @@ async def _open_chain_leg_after_backstop(
     cfg, tracker: PositionTracker, order_mgr: OrderManager, log, events, *,
     pos, trade_id: Optional[int], cycle_net: float,
     pos_mode: Optional[str] = None, notifier=None,
+    trigger_price: Optional[float] = None,
 ) -> Optional[dict]:
     """Открывает следующую ногу reverse-цепочки после биржевого backstop.
 
     Общий путь для свечного POSITION_SYNC и фонового `_flat_position_reconciler`:
-    биржа уже в флэте (реверс-нога закрыта backstop'ом), в трекере позиции нет.
-    Проверяет лимит глубины (`max_chain_legs`) и cumulative loss cap, открывает
-    ногу рынком через `open_reverse_position` (N=0, весь net цикла в
-    `net_realized`), переводит трекер и ту же строку trades на новую ногу и
-    выставляет ей биржевой backstop.
+    биржа уже в флэте (ноги закрыта backstop'ом — как reverse, так и исходная),
+    в трекере позиции нет. Проверяет лимит глубины (`max_chain_legs`) и
+    cumulative loss cap, открывает ногу рынком через `open_reverse_position`
+    (N=0, весь net цикла в `net_realized`), переводит трекер и ту же строку
+    trades на новую ногу и выставляет ей биржевой backstop.
+
+    trigger_price — текущая рыночная цена для сайзинга новой ноги (P в
+    unified-формуле). Если не передана, читается из ticker. Раньше здесь
+    передавался sl_price=0.0, из-за чего _open_reverse_position_chain всегда
+    отказывал («invalid trigger P=0») и цепочка после backstop не продолжалась.
 
     Возвращает dict открытой ноги либо None, если нога не открыта (лимит
     глубины / cum-loss cap / сайзинг / нечего хеджировать / ошибка).
@@ -1345,19 +1352,31 @@ async def _open_chain_leg_after_backstop(
         return None
     if await _backstop_chain_cum_cap(cfg, order_mgr, tracker, log, cycle_net):
         return None
+    trigger = float(trigger_price or 0.0)
+    if trigger <= 0:
+        try:
+            tk = await order_mgr.client.futures_symbol_ticker(symbol=cfg.symbol)
+            trigger = float((tk or {}).get("price") or 0.0)
+        except Exception as e:  # noqa: BLE001
+            log.debug(f"[REVERSE] backstop → trigger ticker failed: {e}")
+    if trigger <= 0:
+        trigger = float(getattr(pos, "entry_price", 0.0) or 0.0)
+    if trigger <= 0:
+        log.warning("[REVERSE] backstop → no valid trigger price for next leg")
+        return None
     new_dir = "LONG" if pos.direction == "SHORT" else "SHORT"
     rev = await order_mgr.open_reverse_position(
         # N=0 → chain method picks opposite of original_direction = new_dir
         original_direction=pos.direction,
         original_entry=pos.entry_price,
         original_qty=pos.remaining_qty,
-        sl_price=0.0,
+        sl_price=trigger,
         mode=pos_mode,
         net_position=0.0,
         net_realized=float(cycle_net),
         step=chain_step,
         unrealized=0.0,
-        position_entry=pos.entry_price,
+        position_entry=trigger,
     )
     if not rev:
         log.warning("[REVERSE] backstop → next leg sizing failed")
@@ -1437,7 +1456,8 @@ async def _open_chain_leg_after_backstop(
                 if _lc_on:
                     _lc_exact = _lc["trigger"]
             order_mgr.backstop_algo_id = await order_mgr._place_exchange_backstop(
-                new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact
+                new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact,
+                entry_price=rev_entry,
             )
             if tracker.position is not None:
                 tracker.position.backstop_algo_id = order_mgr.backstop_algo_id
@@ -1525,11 +1545,19 @@ async def _reconciler_close_and_continue_after_backstop(
         f"[REVERSE] reconciler: backstop leg closed | trade #{trade_id} "
         f"cycle_net={cycle_net:+.4f} step={chain_step} — trying next leg"
     )
+    # Биржа уже в флэте: снимаем оставшиеся TP/условные ордера закрытой ноги,
+    # чтобы они не висели рядом с новой reverse-ногой (cancel_all_tp_sl
+    # best-effort и не бросает наружу).
+    try:
+        await order_mgr.cancel_all_tp_sl(pos.direction, mode=pos_mode)
+    except Exception as e:
+        log.debug(f"[REVERSE] reconciler: cancel old leg orders failed: {e}")
     try:
         opened = await _open_chain_leg_after_backstop(
             cfg, tracker, order_mgr, log, events,
             pos=pos, trade_id=trade_id, cycle_net=cycle_net,
             pos_mode=pos_mode, notifier=notifier,
+            trigger_price=current_price,
         )
     except Exception as e:  # noqa: BLE001 — нога уже закрыта в трекере/БД
         log.error(
@@ -2811,7 +2839,8 @@ async def _run_live_or_paper(
                                 if _lc_on:
                                     _lc_exact = _lc["trigger"]
                             order_mgr.backstop_algo_id = await order_mgr._place_exchange_backstop(
-                                new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact
+                                new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact,
+                                entry_price=rev_entry,
                             )
                             if tracker.position is not None:
                                 tracker.position.backstop_algo_id = order_mgr.backstop_algo_id
@@ -3100,7 +3129,8 @@ async def _run_live_or_paper(
                             if _lc_on:
                                 _lc_exact = _lc["trigger"]
                         order_mgr.backstop_algo_id = await order_mgr._place_exchange_backstop(
-                            new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact
+                            new_dir, _rev_sl, qty=rev_qty, exact_trigger=_lc_exact,
+                            entry_price=rev_entry,
                         )
                         if tracker.position is not None:
                             tracker.position.backstop_algo_id = order_mgr.backstop_algo_id
@@ -3192,7 +3222,10 @@ async def _run_live_or_paper(
                                             log.warning(f"[REVERSE] re-place TP after failed reverse: {e}")
                                     try:
                                         order_mgr.backstop_algo_id = await order_mgr._place_exchange_backstop(
-                                            pos.direction, pos.entry_price, qty=pos.remaining_qty
+                                            pos.direction,
+                                            pos.sl_price or pos.entry_price,
+                                            qty=pos.remaining_qty,
+                                            entry_price=pos.entry_price,
                                         )
                                         if tracker.position is not None:
                                             tracker.position.backstop_algo_id = order_mgr.backstop_algo_id
@@ -3472,7 +3505,8 @@ async def _run_live_or_paper(
                         if tracker.position is not None else 0.0
                     ) or rev_entry
                     order_mgr.backstop_algo_id = await order_mgr._place_exchange_backstop(
-                        reverse_dir, _rev_sl, qty=rev_qty
+                        reverse_dir, _rev_sl, qty=rev_qty,
+                        entry_price=rev_entry,
                     )
                     if tracker.position is not None:
                         tracker.position.backstop_algo_id = order_mgr.backstop_algo_id
@@ -3674,6 +3708,51 @@ async def _run_live_or_paper(
                                 f"exchange_qty={real_qty:.6f} — position closed externally"
                             )
                             if real_qty < 0.001:
+                                # Внешнее закрытие ИСХОДНОЙ ноги подтверждённым
+                                # биржевым backstop: не финализируем цикл, а
+                                # открываем reverse, как при виртуальном SL.
+                                if (
+                                    not getattr(pos, "is_reverse", False)
+                                    and not getattr(pos, "reject_reason", None)
+                                ):
+                                    try:
+                                        _sync_tid = (
+                                            getattr(tracker, "_trade_id", None)
+                                            or getattr(pos, "trade_id", None)
+                                        )
+                                        if _sync_tid is not None:
+                                            _sync_reason = await _classify_stale_close_reason(
+                                                cfg, tracker, order_mgr, log,
+                                                pos=pos, direction=pos.direction,
+                                                entry_ms=_stale_close_entry_ms(
+                                                    pos.entry_timestamp
+                                                ),
+                                                tp1_price=pos.tp1_price,
+                                                tp2_price=pos.tp2_price,
+                                                is_reverse=False,
+                                                mode=getattr(pos, "mode", None),
+                                                backstop_algo_id=getattr(pos, "backstop_algo_id", None),
+                                            )
+                                            if _sync_reason == "SL":
+                                                _handled, _opened = (
+                                                    await _reconciler_close_and_continue_after_backstop(
+                                                        cfg, tracker, order_mgr, log, events,
+                                                        pos=pos, trade_id=_sync_tid,
+                                                        notifier=notifier,
+                                                    )
+                                                )
+                                                if _handled:
+                                                    if not _opened:
+                                                        log.warning(
+                                                            f"[SYNC] POSITION_SYNC: first leg backstop "
+                                                            f"closed, reverse not opened | trade #{_sync_tid}"
+                                                        )
+                                                    return
+                                    except Exception as e:
+                                        log.warning(
+                                            f"[SYNC] POSITION_SYNC backstop continuation failed: {e}",
+                                            exc_info=True,
+                                        )
                                 # Полностью закрыта на бирже без нашего участия.
                                 # Определяем причину с учётом состояния TP1:
                                 # если tp1_hit=True — остаток был уже в безубытке,
@@ -3781,6 +3860,7 @@ async def _run_live_or_paper(
                                                 cycle_net=float(cycle_net),
                                                 pos_mode=pos_mode,
                                                 notifier=notifier,
+                                                trigger_price=current_price,
                                             )
                                         except Exception as e:
                                             log.error(
@@ -4006,25 +4086,27 @@ async def _run_live_or_paper(
                         # свечной POSITION_SYNC. Раньше 60-секундный reconciler
                         # успевал раньше закрытия 5m-свечи и просто финализировал
                         # сделку, обрывая цепочку на текущей ноге.
-                        if (
-                            bool(getattr(pos, "is_reverse", False))
-                            and not getattr(pos, "reject_reason", None)
-                        ):
+                        if not getattr(pos, "reject_reason", None):
                             try:
                                 _row_entry = (
                                     trade.get("entry_time") or pos.entry_timestamp
                                 )
+                                _is_rev = bool(getattr(pos, "is_reverse", False))
                                 _reason = await _classify_stale_close_reason(
                                     cfg, tracker, order_mgr, log,
                                     pos=pos, direction=pos.direction,
                                     entry_ms=_stale_close_entry_ms(_row_entry),
                                     tp1_price=pos.tp1_price,
                                     tp2_price=pos.tp2_price,
-                                    is_reverse=True,
+                                    is_reverse=_is_rev,
                                     mode=getattr(pos, "mode", None),
                                     backstop_algo_id=getattr(pos, "backstop_algo_id", None),
                                 )
-                                if _reason == "REVERSE_BACKSTOP":
+                                _should_continue = (
+                                    (_is_rev and _reason == "REVERSE_BACKSTOP")
+                                    or (not _is_rev and _reason == "SL")
+                                )
+                                if _should_continue:
                                     handled, _opened = (
                                         await _reconciler_close_and_continue_after_backstop(
                                             cfg, tracker, order_mgr, log, events,

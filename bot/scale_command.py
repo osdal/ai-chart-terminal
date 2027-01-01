@@ -712,7 +712,7 @@ async def _execute(order_mgr, tracker, cfg, cum_cap, log, add_usdt: float = 0.0,
     try:
         order_mgr.backstop_algo_id = getattr(pos, "backstop_algo_id", None)
         algo_id = await order_mgr._place_exchange_backstop(
-            direction, new_sl, qty=new_qty
+            direction, new_sl, qty=new_qty, entry_price=new_entry
         )
     except Exception as e:
         log.error(f"[SCALE] backstop place failed | sl={new_sl}: {e}")
@@ -868,7 +868,7 @@ async def _execute_reduce(order_mgr, tracker, cfg, cum_cap, log, reduce_usdt: fl
     try:
         order_mgr.backstop_algo_id = getattr(pos, "backstop_algo_id", None)
         algo_id = await order_mgr._place_exchange_backstop(
-            direction, new_sl, qty=new_qty
+            direction, new_sl, qty=new_qty, entry_price=new_entry
         )
     except Exception as e:
         log.error(f"[SCALE] reduce backstop place failed | sl={new_sl}: {e}")
