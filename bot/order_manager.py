@@ -244,6 +244,8 @@ class OrderManager:
         self._step_size: Optional[float] = None
         self._price_precision: Optional[int] = None
         self._tick_size: Optional[float] = None
+        # Статус контракта из futures_exchange_info (TRADING/SETTLING/...).
+        self._symbol_status: Optional[str] = None
         # Биржевые лимиты объёма: LOT_SIZE.maxQty и MARKET_LOT_SIZE.maxQty.
         self._max_qty: Optional[float] = None
         self._market_max_qty: Optional[float] = None
@@ -320,6 +322,7 @@ class OrderManager:
         for s in info["symbols"]:
             if s["symbol"] == self.cfg.symbol:
                 self._price_precision = s.get("pricePrecision", 2)
+                self._symbol_status = str(s.get("status") or "").upper() or None
                 self._min_notional = 0.0
                 for f in s["filters"]:
                     if f["filterType"] == "LOT_SIZE":
@@ -2507,6 +2510,28 @@ class OrderManager:
                 reload_config_if_changed(self.cfg, self.config_path, self.log)
             except Exception as e:
                 self.log.warning(f"[CONFIG] hot reload before entry failed: {e}")
+        # Биржа запрещает открывать позицию по контракту не в статусе TRADING
+        # (например, PUMPUSDT на Binance Testnet в SETTLING — -4140). Проверяем
+        # статус заранее, чтобы не отправлять заведомо отклоняемый ордер и
+        # показать понятную причину в ручной заявке.
+        if mode == "live":
+            try:
+                await self._get_symbol_filters()
+            except Exception as e:
+                self.log.debug(f"[ENTRY] symbol status fetch failed: {e}")
+            status = (self._symbol_status or "").upper()
+            if status and status != "TRADING":
+                self.last_open_error = f"symbol_not_trading:{status}"
+                self.log.warning(
+                    f"[ENTRY] skip: symbol status={status} (not TRADING) | "
+                    f"symbol={self.cfg.symbol}"
+                )
+                _audit(
+                    "entry_skip_symbol_status",
+                    symbol=self.cfg.symbol,
+                    status=status,
+                )
+                return None
         balance = await self.get_balance(mode)
         is_recovery = recovery_target is not None
 

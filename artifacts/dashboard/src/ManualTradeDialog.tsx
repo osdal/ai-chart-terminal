@@ -252,6 +252,30 @@ function friendlyError(e: unknown): string {
   return raw.replace(/^API\s+\d+:\s*/i, "") || "Ошибка запроса";
 }
 
+/** Понятный текст причины отказа/ошибки ручной заявки вместо сырого note. */
+function formatOrderNote(note: string): string {
+  const raw = String(note || "").trim();
+  if (!raw) return raw;
+  const m = /^symbol_not_trading:([A-Z0-9_]+)$/i.exec(raw);
+  if (m) {
+    return (
+      `Биржа не разрешает открывать позицию: контракт в статусе ${m[1].toUpperCase()} (не TRADING). ` +
+      "На Binance Testnet контракты в статусе SETTLING недоступны для входа — " +
+      "переключитесь на LIVE или выберите другую пару."
+    );
+  }
+  if (raw.includes("-4140") || /invalid symbol status/i.test(raw)) {
+    return (
+      "Биржа отклонила открытие позиции: символ не в статусе TRADING " +
+      "(например, SETTLING на Binance Testnet). Переключитесь на LIVE или выберите другую пару."
+    );
+  }
+  if (raw.includes("-2019") || /margin is insufficient/i.test(raw)) {
+    return "Недостаточно маржи для открытия позиции.";
+  }
+  return raw;
+}
+
 // ── Pure-SVG candlestick chart ──────────────────────────────────────────────
 
 const VIEW_W = 920;
@@ -3292,7 +3316,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                   </div>
                 )}
                 {order.note && (
-                  <div className="mt-1 text-[11px] text-[#8b949e]">{order.note}</div>
+                  <div className="mt-1 text-[11px] text-[#8b949e]">{formatOrderNote(order.note)}</div>
                 )}
               </div>
             )}
