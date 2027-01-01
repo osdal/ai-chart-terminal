@@ -1015,6 +1015,138 @@ export async function registrationSetGift(default_gift_usd: number): Promise<{
   });
 }
 
+// ── Связь клиент ↔ администратор через официального Telegram-бота ───────────
+
+export interface SupportMessage {
+  id: number;
+  direction: "client" | "admin" | string;
+  message: string;
+  created_at: string;
+  telegram_delivered: boolean;
+  telegram_error: string | null;
+  admin_read: boolean;
+  client_read: boolean;
+}
+
+export interface SupportUser {
+  id: number;
+  telegram_id: number | null;
+  telegram_username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  status: string;
+  installation_id: string | null;
+  profile_slug?: string;
+}
+
+export interface SupportThread {
+  ok: boolean;
+  user: SupportUser;
+  messages: SupportMessage[];
+  unread_admin: number;
+  unread_client: number;
+}
+
+export interface SupportThreadListItem extends SupportUser {
+  user_id: number;
+  profile_slug: string;
+  unread: number;
+  last_message: SupportMessage | null;
+}
+
+export interface SupportSettings {
+  admin_chat_id: string;
+  configured: boolean;
+  source: string;
+  env_override: boolean;
+  bot_username: string;
+  bot_ready: boolean;
+}
+
+/** Клиент: история переписки с администратором (по installation_id). */
+export async function supportClientThread(
+  installationId: string,
+  markRead = false,
+): Promise<SupportThread> {
+  return apiFetch(
+    `${REG_API}/support/thread?installation_id=${encodeURIComponent(installationId)}${markRead ? "&mark_read=1" : ""}`,
+    { timeoutMs: 10000 },
+  );
+}
+
+/** Клиент: отправить сообщение администратору через бота. */
+export async function supportClientSend(
+  installationId: string,
+  text: string,
+): Promise<{
+  ok: boolean;
+  message: SupportMessage;
+  delivered_to_admin: boolean;
+  delivery_error: string | null;
+}> {
+  return apiFetch(`${REG_API}/support/message`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ installation_id: installationId, text }),
+    timeoutMs: 20000,
+  });
+}
+
+/** Админ: список диалогов. */
+export async function supportThreads(): Promise<{ threads: SupportThreadListItem[] }> {
+  return apiFetch(`${REG_API}/support/threads`, { timeoutMs: 10000 });
+}
+
+/** Админ: история диалога с пользователем (помечает входящие прочитанными). */
+export async function supportAdminThread(userId: number): Promise<SupportThread> {
+  return apiFetch(`${REG_API}/support/threads/${userId}`, { timeoutMs: 10000 });
+}
+
+/** Админ: ответить клиенту через бота. */
+export async function supportAdminReply(
+  userId: number,
+  text: string,
+): Promise<{
+  ok: boolean;
+  delivered: boolean;
+  delivery_error: string | null;
+  message: SupportMessage;
+}> {
+  return apiFetch(`${REG_API}/support/threads/${userId}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    timeoutMs: 20000,
+  });
+}
+
+export async function supportSettings(): Promise<SupportSettings> {
+  return apiFetch(`${REG_API}/support/settings`, { timeoutMs: 10000 });
+}
+
+export async function supportSaveSettings(
+  admin_chat_id: string,
+): Promise<SupportSettings & { ok: boolean }> {
+  return apiFetch(`${REG_API}/support/settings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ admin_chat_id }),
+  });
+}
+
+export async function supportSendTest(): Promise<{
+  ok: boolean;
+  error?: string | null;
+  message?: string;
+}> {
+  return apiFetch(`${REG_API}/support/settings/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    timeoutMs: 20000,
+  });
+}
+
 // Обновление глобальных лимитов позиций (max_position_loss_pct — убыток всей
 // позиции в % от депозита; один порог на всех ботов)
 export async function updateGlobalLimits(

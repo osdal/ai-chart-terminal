@@ -5,10 +5,11 @@ import LivePanel from "./LivePanel";
 import BannerAdBlock from "./BannerAdBlock";
 import LicensePanel from "./LicensePanel";
 import RegistrationCard from "./RegistrationCard";
+import SupportDialog from "./SupportDialog";
 import { fmtKyiv, fmtKyivTime } from "./lib/kyivTime";
 import { getTradingEnv } from "./lib/envMode";
 import { formatManualInvalidationConditions, manualOrderCancelDeadline, manualOrderCancelPrice, normalizeManualInvalidationConditions } from "./lib/manualOrders";
-import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, fetchExchangePositions, type ExchangePosition, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchOpenLimitOrders, cancelOpenLimitOrder, type OpenLimitOrder, type LimitOrderDialogPrefill, fetchIndicators, fetchLicenseStatus, type LicenseStatus } from "./hooks/useApi";
+import { fetchBots, fetchTrades, fetchStats, fetchDrawdown, fetchOpenTradesCount, fetchExchangePositions, type ExchangePosition, startBot, stopBot, killBot, deleteBot, armBot, disarmBot, syncBinance, clearTrades, refreshBots, stopAllBots, healthz, updateConfig, closeAllAndReset, type MarketIndicator, scalePreview, scaleExecute, scaleReducePreview, scaleReduceExecute, type ScaleResult, fetchManualOrders, cancelManualOrder, type ManualOrder, fetchOpenLimitOrders, cancelOpenLimitOrder, type OpenLimitOrder, type LimitOrderDialogPrefill, fetchIndicators, fetchLicenseStatus, type LicenseStatus, supportClientThread } from "./hooks/useApi";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -22,7 +23,7 @@ import {
 import {
   Activity, TrendingUp, DollarSign, BarChart2, AlertTriangle, Zap, Megaphone,
   Play, Square, RefreshCw, Settings, Download, Trash2, Wallet, Coins, Layers,
-  CheckCircle2, Search, X, Users,
+  CheckCircle2, Search, X, Users, MessageSquare,
 } from "lucide-react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -1831,6 +1832,8 @@ export default function Dashboard() {
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [notice, setNotice] = useState<string | null>(null);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportUnread, setSupportUnread] = useState(0);
   // Фильтр по торговой паре
   const [selectedSymbol, setSelectedSymbol] = useState<string>("all");
   const [selectedReason, setSelectedReason] = useState<string>("all");
@@ -2097,6 +2100,33 @@ export default function Dashboard() {
       window.clearInterval(id);
     };
   }, []);
+
+  // Непрочитанные ответы администратора (локальная установка, только после регистрации).
+  const supportInstallId =
+    !license?.hostedSite && license?.installationId ? license.installationId : null;
+  useEffect(() => {
+    if (!supportInstallId) {
+      setSupportUnread(0);
+      return;
+    }
+    let cancelled = false;
+    const pollUnread = async () => {
+      if (document.hidden) return;
+      try {
+        const data = await supportClientThread(supportInstallId, false);
+        if (!cancelled) setSupportUnread(data.unread_client ?? 0);
+      } catch {
+        // не зарегистрирована / нет связи — бейдж не показываем
+        if (!cancelled) setSupportUnread(0);
+      }
+    };
+    void pollUnread();
+    const id = window.setInterval(pollUnread, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [supportInstallId]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -2755,6 +2785,22 @@ export default function Dashboard() {
               </a>
             </Button>
           )}
+          {!license?.hostedSite && license?.installationId && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSupportOpen(true)}
+              title="Написать администратору через официального Telegram-бота"
+              className="relative border-[#2b3440] text-[#c9d1d9] hover:bg-[#21262d]"
+            >
+              <MessageSquare className="w-4 h-4 mr-2" />Связаться
+              {supportUnread > 0 && (
+                <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-[#f0b90b] px-1 text-[10px] font-bold leading-[18px] text-[#0d1117]">
+                  {supportUnread > 99 ? "99+" : supportUnread}
+                </span>
+              )}
+            </Button>
+          )}
         </div>
       </header>
 
@@ -3125,6 +3171,14 @@ export default function Dashboard() {
           onOpened={() => { void load(); }}
           initialOrder={manualDialogPrefill}
           initialLimitOrder={limitDialogPrefill}
+        />
+      )}
+      {!license?.hostedSite && (
+        <SupportDialog
+          open={supportOpen}
+          installationId={license?.installationId ?? null}
+          onClose={() => setSupportOpen(false)}
+          onUnreadChange={setSupportUnread}
         />
       )}
       {/* Постоянный футер с предупреждением о рисках */}
