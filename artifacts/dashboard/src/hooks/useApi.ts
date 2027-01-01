@@ -317,6 +317,7 @@ export interface ManualAiStatus {
 }
 
 export interface AnalyzeManualOrderAiPayload {
+  symbol: string;
   prompt: string;
   image_data_url: string;
   provider?: ManualAiProvider;

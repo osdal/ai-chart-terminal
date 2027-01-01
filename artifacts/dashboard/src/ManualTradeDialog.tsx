@@ -149,6 +149,7 @@ interface BotPositionRow {
   tp1_price?: number | null;
   tp2_price?: number | null;
   remaining_qty?: number | null;
+  total_qty?: number | null;
   tp1_hit?: boolean | null;
 }
 
@@ -947,6 +948,7 @@ function CandleChart({
   currentPrice,
   limitPrice,
   cancelPrice,
+  openPosition,
   fullscreen,
   svgOutRef,
   onPriceDrag,
@@ -957,6 +959,14 @@ function CandleChart({
   currentPrice?: number | null;
   limitPrice?: number | null;
   cancelPrice?: number | null;
+  openPosition?: {
+    direction: "LONG" | "SHORT";
+    entryPrice: number;
+    slPrice?: number | null;
+    tpPrice?: number | null;
+    qty?: number | null;
+    notionalUsd?: number | null;
+  } | null;
   fullscreen?: boolean;
   svgOutRef?: { current: SVGSVGElement | null };
   onPriceDrag?: (kind: "sl" | "tp", price: number) => void;
@@ -1017,6 +1027,10 @@ function CandleChart({
       lo = Math.min(lo, limitPrice);
       hi = Math.max(hi, limitPrice);
     }
+    if (openPosition && Number.isFinite(openPosition.entryPrice)) {
+      lo = Math.min(lo, openPosition.entryPrice);
+      hi = Math.max(hi, openPosition.entryPrice);
+    }
     if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) {
       lo = Math.min(...visible.map((c) => c.low));
       hi = Math.max(...visible.map((c) => c.high));
@@ -1034,7 +1048,7 @@ function CandleChart({
     const volMax = maxVol > 0 ? maxVol : 1;
     const vy = (vol: number) => VOL_BOTTOM - (vol / volMax) * (VOL_BOTTOM - VOL_TOP);
     return { plotL, plotR, plotW, yMin, yMax, step, x, y, vy };
-  }, [visible, slPrice, tpPrice, currentPrice, limitPrice, cancelPrice]);
+  }, [visible, slPrice, tpPrice, currentPrice, limitPrice, cancelPrice, openPosition]);
 
   const clearHover = () => {
     setHoverIdx(null);
@@ -1135,6 +1149,23 @@ function CandleChart({
   const limitTagY = limitY != null
     ? Math.max(PRICE_TOP, Math.min(limitY - limitTagH / 2, PRICE_BOTTOM - limitTagH))
     : null;
+  const posIsLong = openPosition?.direction === "LONG";
+  const posColor = posIsLong ? "#34d399" : "#f87171";
+  const posEntryY = openPosition && Number.isFinite(openPosition.entryPrice)
+    ? geom.y(openPosition.entryPrice)
+    : null;
+  const posCurrentY = currentPrice != null && Number.isFinite(currentPrice)
+    ? geom.y(currentPrice)
+    : null;
+  const posPnlPct = openPosition && currentPrice != null && openPosition.entryPrice > 0
+    ? (posIsLong ? (currentPrice / openPosition.entryPrice - 1) : (1 - currentPrice / openPosition.entryPrice)) * 100
+    : null;
+  const posTagW = 142;
+  const posTagH = 16;
+  const posTagX = geom.plotR - posTagW - 2;
+  const posTagY = posEntryY != null
+    ? Math.max(PRICE_TOP, Math.min(posEntryY - posTagH / 2, PRICE_BOTTOM - posTagH))
+    : null;
 
   return (
     <div className={fullscreen ? "flex min-h-0 flex-1 flex-col" : undefined}>
@@ -1142,6 +1173,14 @@ function CandleChart({
         {currentPrice != null && (
           <span className="inline-flex items-center gap-1 rounded bg-[#e6edf3] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#0d1117]">
             Текущая цена: ${fmtPrice(currentPrice)}
+          </span>
+        )}
+        {openPosition && (
+          <span className="inline-flex items-center gap-1">
+            <span className={`inline-block h-2 w-2 rounded-sm ${posIsLong ? "bg-emerald-400" : "bg-red-400"}`} />
+            <span className={`font-semibold ${posIsLong ? "text-emerald-300" : "text-red-300"}`}>
+              Открытая позиция: {openPosition.direction} · вход ${fmtPrice(openPosition.entryPrice)}
+            </span>
           </span>
         )}
         <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-sky-400" />EMA20</span>
@@ -1221,6 +1260,54 @@ function CandleChart({
               </text>
             </g>
           ))}
+          {openPosition && posEntryY != null && posCurrentY != null
+            && Math.abs(posCurrentY - posEntryY) > 0.5
+            && openPosition.entryPrice >= geom.yMin && openPosition.entryPrice <= geom.yMax
+            && currentPrice != null && currentPrice >= geom.yMin && currentPrice <= geom.yMax && (
+            <rect
+              data-ai-hide="open-position"
+              x={geom.plotL}
+              y={Math.min(posEntryY, posCurrentY)}
+              width={geom.plotW}
+              height={Math.abs(posCurrentY - posEntryY)}
+              fill={posPnlPct != null && posPnlPct >= 0 ? "#34d399" : "#f87171"}
+              opacity={0.09}
+            />
+          )}
+          {openPosition && posEntryY != null && posTagY != null
+            && openPosition.entryPrice >= geom.yMin && openPosition.entryPrice <= geom.yMax && (
+            <g data-ai-hide="open-position">
+              <line
+                x1={geom.plotL}
+                x2={geom.plotR}
+                y1={posEntryY}
+                y2={posEntryY}
+                stroke={posColor}
+                strokeWidth={1.7}
+              />
+              <rect
+                x={posTagX}
+                y={posTagY}
+                width={posTagW}
+                height={posTagH}
+                rx={3}
+                fill={posColor}
+                stroke="#09090b"
+                strokeWidth={0.8}
+              />
+              <text
+                x={posTagX + posTagW / 2}
+                y={posTagY + 11.5}
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight="700"
+                fill="#09090b"
+                fontFamily="monospace"
+              >
+                {`${openPosition.direction} вход ${fmtPrice(openPosition.entryPrice)}`}
+              </text>
+            </g>
+          )}
           {slPrice != null && slPrice >= geom.yMin && slPrice <= geom.yMax && (
             <>
               <line
@@ -1246,6 +1333,20 @@ function CandleChart({
                   setDragKind("sl");
                 }}
               />
+              {openPosition && (
+                <text
+                  data-ai-hide="open-position"
+                  x={geom.plotR - 2}
+                  y={geom.y(slPrice) - 3}
+                  textAnchor="end"
+                  fontSize="9.5"
+                  fontWeight="700"
+                  fill="#f87171"
+                  fontFamily="monospace"
+                >
+                  {`SL ${fmtPrice(slPrice)}`}
+                </text>
+              )}
             </>
           )}
           {tpPrice != null && tpPrice >= geom.yMin && tpPrice <= geom.yMax && (
@@ -1273,6 +1374,20 @@ function CandleChart({
                   setDragKind("tp");
                 }}
               />
+              {openPosition && (
+                <text
+                  data-ai-hide="open-position"
+                  x={geom.plotR - 2}
+                  y={geom.y(tpPrice) + 10}
+                  textAnchor="end"
+                  fontSize="9.5"
+                  fontWeight="700"
+                  fill="#34d399"
+                  fontFamily="monospace"
+                >
+                  {`TP ${fmtPrice(tpPrice)}`}
+                </text>
+              )}
             </>
           )}
           {cancelPrice != null && cancelPrice >= geom.yMin && cancelPrice <= geom.yMax && (
@@ -1952,13 +2067,64 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
           : positivePrice(botPosition?.tp1_price) ?? positivePrice(botPosition?.tp2_price)
         : null) ?? positivePrice(activeTrade.tp1_price) ?? positivePrice(activeTrade.tp2_price)
     : null;
-  const chartSlPrice = activeTrade ? activeSlPrice : slPrice;
-  const chartTpPrice = activeTrade ? activeTpPrice : tpPrice;
-  // Граница отмены рисуется отдельно (свой цвет), пока нет открытой позиции.
-  const chartCancelPrice = activeTrade ? null : cancelPrice;
-  const chartDirection = activeTrade
+  // Позиция бота без открытой строки trades (рассинхрон/задержка опроса):
+  // remaining_qty=0 означает, что позиции уже нет.
+  const botHasLivePosition = botPosition != null && (
+    botPosition.remaining_qty != null
+      ? Number(botPosition.remaining_qty) > 0
+      : (positivePrice(botPosition.total_qty) != null || positivePrice(botPosition.entry_price) != null)
+  );
+  const botDirectionRaw = String(botPosition?.direction ?? "").toUpperCase();
+  const openDirection: "LONG" | "SHORT" | null = activeTrade
     ? (String(activeTrade.direction ?? "").toUpperCase() === "SHORT" ? "SHORT" : "LONG")
-    : side;
+    : (botHasLivePosition ? (botDirectionRaw === "SHORT" ? "SHORT" : "LONG") : null);
+  const openEntryPrice = activeTrade
+    ? positivePrice(activeTrade.entry_price)
+    : (botHasLivePosition ? positivePrice(botPosition?.entry_price) : null);
+  const openQty = activeTrade
+    ? (posMatches ? positivePrice(botPosition?.remaining_qty) : null) ?? positivePrice(activeTrade.qty)
+    : (botHasLivePosition
+        ? positivePrice(botPosition?.remaining_qty) ?? positivePrice(botPosition?.total_qty)
+        : null);
+  const openSlPrice = activeTrade
+    ? activeSlPrice
+    : (botHasLivePosition ? positivePrice(botPosition?.sl_price) : null);
+  const openTpPrice = activeTrade
+    ? activeTpPrice
+    : (botHasLivePosition
+        ? (botPosition?.tp1_hit
+            ? positivePrice(botPosition?.tp2_price) ?? positivePrice(botPosition?.tp1_price)
+            : positivePrice(botPosition?.tp1_price) ?? positivePrice(botPosition?.tp2_price))
+        : null);
+  const openPosition = openDirection != null && openEntryPrice != null
+    ? {
+        direction: openDirection,
+        entryPrice: openEntryPrice,
+        slPrice: openSlPrice,
+        tpPrice: openTpPrice,
+        qty: openQty,
+        notionalUsd: openQty != null ? openQty * openEntryPrice : null,
+      }
+    : null;
+  const hasOpenPosition = openPosition != null;
+  const openPnlPct = openPosition != null && currentPrice != null && openPosition.entryPrice > 0
+    ? (openPosition.direction === "LONG"
+        ? (currentPrice / openPosition.entryPrice - 1)
+        : (1 - currentPrice / openPosition.entryPrice)) * 100
+    : null;
+  const openQtyText = openPosition?.qty != null
+    ? (openPosition.qty >= 1000
+        ? Math.round(openPosition.qty).toLocaleString("ru-RU")
+        : openPosition.qty.toFixed(openPosition.qty >= 1 ? 4 : 6).replace(/\.?0+$/, ""))
+    : null;
+  const openPositionBlockText = openPosition != null
+    ? `По ${symbol} уже есть открытая позиция — ИИ-анализ не выполняется.`
+    : null;
+  const chartSlPrice = openPosition ? openPosition.slPrice : slPrice;
+  const chartTpPrice = openPosition ? openPosition.tpPrice : tpPrice;
+  // Граница отмены рисуется отдельно (свой цвет), пока нет открытой позиции.
+  const chartCancelPrice = openPosition ? null : cancelPrice;
+  const chartDirection = openPosition ? openPosition.direction : side;
 
   const orderBusy = order != null && (order.status === "pending" || order.status === "claimed");
   const clearOrderIfIdle = () => {
@@ -1975,6 +2141,14 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
 
   const prepareAiAnalysis = async (): Promise<{ blob: Blob; prompt: string } | null> => {
     setAiPanelOpen(true);
+    if (hasOpenPosition && openPositionBlockText) {
+      setAiBusy(false);
+      setAiApiBusy(false);
+      setAiParseError(null);
+      setAiError(openPositionBlockText);
+      setAiApiError(openPositionBlockText);
+      return null;
+    }
     setAiBusy(true);
     setAiError(null);
     setAiParseError(null);
@@ -2216,10 +2390,19 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
   };
 
   const applyAiAnswer = () => {
+    if (hasOpenPosition && openPositionBlockText) {
+      setAiParseError(null);
+      setAiError(openPositionBlockText);
+      return;
+    }
     applyAiRawAnswer(aiAnswer, "ИИ");
   };
 
   const runAiApiAnalysis = async () => {
+    if (hasOpenPosition && openPositionBlockText) {
+      setAiApiError(openPositionBlockText);
+      return;
+    }
     if (!automaticAiAvailable) {
       setAiApiError("Автоматический AI-разбор доступен только в PRO. Используйте ручной сценарий.");
       return;
@@ -2248,6 +2431,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
       const model = aiApi.model.trim() || defaultModel;
       // Ключи провайдеров задаются только в /settings — в браузере их нет.
       const r = await analyzeManualOrderAi({
+        symbol,
         prompt,
         image_data_url: imageDataUrl,
         provider,
@@ -2492,23 +2676,32 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
         </div>
       ) : (
         <>
-          {activeTrade && (
+          {openPosition && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-[#2b3440] bg-[#0d1117]/80 px-2.5 py-1.5 text-[11px]">
-              <span className="text-[#6e7681]">Активная нога на графике:</span>
+              <span className="text-[#6e7681]">Открытая позиция на графике:</span>
               <span className={`font-semibold ${chartDirection === "LONG" ? "text-emerald-300" : "text-red-300"}`}>
                 {chartDirection}
               </span>
-              {activeTrade.entry_price != null && (
-                <span className="font-mono text-[#c9d1d9]">вход ${fmtPrice(positivePrice(activeTrade.entry_price))}</span>
+              <span className="font-mono text-[#c9d1d9]">вход ${fmtPrice(openPosition.entryPrice)}</span>
+              {openQtyText && (
+                <span className="font-mono text-[#c9d1d9]">
+                  объём {openQtyText}
+                  {openPosition.notionalUsd != null ? ` (≈$${openPosition.notionalUsd.toFixed(2)})` : ""}
+                </span>
               )}
-              {activeSlPrice != null && (
-                <span className="font-mono text-red-300">SL ${fmtPrice(activeSlPrice)}</span>
+              {openPosition.slPrice != null && (
+                <span className="font-mono text-red-300">SL ${fmtPrice(openPosition.slPrice)}</span>
               )}
-              {activeTpPrice != null && (
-                <span className="font-mono text-emerald-300">TP ${fmtPrice(activeTpPrice)}</span>
+              {openPosition.tpPrice != null && (
+                <span className="font-mono text-emerald-300">TP ${fmtPrice(openPosition.tpPrice)}</span>
               )}
-              {Number(activeTrade.chain_depth) > 1 && (
-                <span className="text-amber-300">нога #{Number(activeTrade.chain_depth)}</span>
+              {openPnlPct != null && (
+                <span className={`font-mono font-semibold ${openPnlPct >= 0 ? "text-emerald-300" : "text-red-300"}`}>
+                  PnL {openPnlPct >= 0 ? "+" : ""}{openPnlPct.toFixed(2)}%
+                </span>
+              )}
+              {Number(activeTrade?.chain_depth) > 1 && (
+                <span className="text-amber-300">нога #{Number(activeTrade?.chain_depth)}</span>
               )}
               {loading && (
                 <span className="inline-flex items-center gap-1 text-[#6e7681]">
@@ -2524,6 +2717,7 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
             currentPrice={currentPrice}
             limitPrice={orderType === "limit" ? limitNum : null}
             cancelPrice={chartCancelPrice}
+            openPosition={openPosition}
             fullscreen={chartFullscreen}
             svgOutRef={aiChartRef}
             onPriceDrag={handleChartPriceDrag}
@@ -2633,6 +2827,14 @@ export default function ManualTradeDialog({ symbol, modeEnabled, paidAiAvailable
                   ? " В PRO дополнительно доступен автоматический API-разбор: тот же скриншот и промпт уйдут OpenRouter PRO или бесплатным провайдерам (Gemini / OpenRouter-free / Groq, квота 10 использований за каждый $1 доната). Ордер вы проверяете и отправляете вручную."
                   : " Автоматический API-разбор доступен только в PRO (донат USDT BEP20 и код активации из /pro). Ордер вы проверяете и отправляете вручную."}
               </p>
+
+              {hasOpenPosition && openPosition && openPositionBlockText && (
+                <div className="mt-2 rounded-md border border-amber-700/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+                  {openPositionBlockText} Открыта позиция {openPosition.direction} по {symbol}
+                  {openPosition.entryPrice > 0 ? ` от $${fmtPrice(openPosition.entryPrice)}` : ""} —
+                  ИИ-анализ станет доступен после её закрытия.
+                </div>
+              )}
 
               {aiBusy && (
                 <div className="mt-3 flex items-center gap-2 text-xs text-violet-200">

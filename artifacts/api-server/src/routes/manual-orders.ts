@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { db, botsTable, manualOrdersTable } from "@workspace/db";
-import { and, desc, eq } from "drizzle-orm";
+import { db, botsTable, manualOrdersTable, tradesTable } from "@workspace/db";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import {
   ensureManualOrdersTable,
   effectiveManualTtlSec,
@@ -270,8 +270,60 @@ router.get("/:id", async (req, res) => {
 });
 
 /**
+ * Есть ли по символу уже открытая позиция (открытая строка trades или
+ * активная позиция, которую бот публикует в bots.position). Пока позиция
+ * открыта, автоматический ИИ-разбор не принимается: сначала её нужно закрыть.
+ */
+async function symbolHasOpenPosition(symbol: string): Promise<boolean> {
+  const sym = symbol.toUpperCase();
+  if (!sym) return false;
+  try {
+    const openTrades = await db
+      .select({ id: tradesTable.id })
+      .from(tradesTable)
+      .where(and(
+        eq(tradesTable.symbol, sym),
+        eq(tradesTable.is_open, true),
+        isNull(tradesTable.reject_reason),
+      ))
+      .limit(1);
+    if (openTrades.length > 0) return true;
+  } catch (e: any) {
+    logger.warn({ err: e?.message || String(e), symbol: sym }, "[manual-ai] open trade check failed");
+  }
+  try {
+    const bots = await db
+      .select({ position: botsTable.position })
+      .from(botsTable)
+      .where(eq(botsTable.symbol, sym));
+    for (const b of bots) {
+      if (!b.position) continue;
+      let pos: any = b.position;
+      if (typeof pos === "string") {
+        try { pos = JSON.parse(pos); } catch { continue; }
+      }
+      if (!pos || typeof pos !== "object") continue;
+      const remaining = Number(pos.remaining_qty ?? pos.qty ?? pos.total_qty ?? 0);
+      const hasDirection = String(pos.direction ?? "").trim().length > 0;
+      const hasEntry = Number(pos.entry_price ?? 0) > 0;
+      if (remaining > 0 || (hasDirection && hasEntry && remaining === 0 && pos.remaining_qty == null)) {
+        return true;
+      }
+    }
+  } catch (e: any) {
+    logger.warn({ err: e?.message || String(e), symbol: sym }, "[manual-ai] bot position check failed");
+  }
+  return false;
+}
+
+function symbolFromPrompt(prompt: string): string {
+  const m = /^\s*Пара:\s*([A-Z0-9_]+)/mi.exec(prompt);
+  return m ? m[1].toUpperCase() : "";
+}
+
+/**
  * POST /api/manual-orders/ai-analyze
- * { prompt, image_data_url, provider?, model? }
+ * { symbol?, prompt, image_data_url, provider?, model? }
  *
  * Автоматический AI-разбор графика — только в PRO:
  *  - openrouter_paid: ключ из /settings, модель из запроса, без квоты;
@@ -286,6 +338,14 @@ router.post("/ai-analyze", async (req, res) => {
     const provider = String(b.provider ?? "").trim();
     // Ключ из браузера игнорируется: ключи задаются только на /settings.
     const model = String(b.model ?? "").trim();
+    const symbol = String(b.symbol ?? "").trim().toUpperCase() || symbolFromPrompt(prompt);
+    if (symbol && await symbolHasOpenPosition(symbol)) {
+      return res.status(409).json({
+        ok: false,
+        code: "open_position",
+        error: `По ${symbol} уже есть открытая позиция — ИИ-анализ не выполняется.`,
+      });
+    }
     if (!prompt) {
       return res.status(400).json({ ok: false, error: "prompt обязателен." });
     }
