@@ -62,6 +62,7 @@ export default function SupportDialog({
   const [sendError, setSendError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const threadRef = useRef<SupportThread | null>(null);
   const onUnreadRef = useRef(onUnreadChange);
   onUnreadRef.current = onUnreadChange;
 
@@ -70,6 +71,7 @@ export default function SupportDialog({
       if (!installationId) return;
       try {
         const data = await supportClientThread(installationId, markRead);
+        threadRef.current = data;
         setThread(data);
         setError(null);
         setErrorCode(null);
@@ -77,12 +79,14 @@ export default function SupportDialog({
       } catch (e) {
         const parsed = parseError(e);
         if (parsed.status === 403 && (parsed.code === "registration_required" || parsed.code === "account_blocked")) {
+          threadRef.current = null;
           setThread(null);
           setErrorCode(parsed.code);
           setError(parsed.message);
           onUnreadRef.current?.(0);
         } else if (markRead) {
           setError(parsed.message);
+          setErrorCode((prev) => (threadRef.current ? prev : "connection_error"));
         }
       }
     },
@@ -153,6 +157,7 @@ export default function SupportDialog({
     } catch (e) {
       const parsed = parseError(e);
       if (parsed.status === 403 && (parsed.code === "registration_required" || parsed.code === "account_blocked")) {
+        threadRef.current = null;
         setErrorCode(parsed.code);
         setError(parsed.message);
       } else {
