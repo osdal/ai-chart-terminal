@@ -25,6 +25,7 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./artifacts/api-server/src:/app/artifacts/api-server/src
+      - ./lib/db/src:/app/lib/db/src
       - ./.env.live:/app/.env.live
       # Второй env-файл нужен, чтобы настройки из /settings могли сохранять
       # ключи Testnet (карточка Binance Futures Testnet) на хост.
@@ -99,6 +100,7 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - ./artifacts/api-server/src:/app/artifacts/api-server/src
+      - ./lib/db/src:/app/lib/db/src
       - ./.env.testnet:/app/.env.testnet
       # Симметрично: из testnet-режима /settings тоже можно сохранять ключи Live.
       - ./.env.live:/app/.env.live
