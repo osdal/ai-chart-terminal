@@ -52,6 +52,7 @@ import { startBanMonitor } from "./lib/banMonitor";
 import { startManualOrderSweep } from "./lib/manualOrders";
 import { startLicenseMonitor } from "./lib/license";
 import { startUpdateMonitor } from "./lib/updates";
+import { startAutoModeScheduler } from "./lib/autoMode";
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -224,6 +225,7 @@ if (Number.isNaN(port) || port <= 0) {
 let stopBanMonitor: (() => void) | null = null;
 let stopLicenseMonitor: (() => void) | null = null;
 let stopUpdateMonitor: (() => void) | null = null;
+let stopAutoModeScheduler: (() => void) | null = null;
 
 async function startup(): Promise<void> {
   const staleSymbols = await resetStaleRunningBots();
@@ -244,6 +246,8 @@ async function startup(): Promise<void> {
     stopLicenseMonitor = startLicenseMonitor();
     // Локальная установка: периодическая проверка обновлений (на сайте — no-op).
     stopUpdateMonitor = startUpdateMonitor();
+    // Авторежим торговли (PRO): планировщик живёт в API-процессе без браузера.
+    stopAutoModeScheduler = startAutoModeScheduler();
     // Мониторинг бана Binance: одно Telegram-уведомление на каждый новый ban_until_ms.
     // Без TELEGRAM_BOT_TOKEN событие пишется в data/binance_ban_events_<env>.log.
     stopBanMonitor = startBanMonitor();
@@ -362,6 +366,7 @@ function shutdown(signal: string): void {
   if (stopBanMonitor) stopBanMonitor();
   if (stopLicenseMonitor) stopLicenseMonitor();
   if (stopUpdateMonitor) stopUpdateMonitor();
+  if (stopAutoModeScheduler) stopAutoModeScheduler();
   process.exit(0);
 }
 process.on("SIGINT", () => shutdown("SIGINT"));

@@ -11,6 +11,7 @@ import {
   MANUAL_TTL_MIN_SEC,
   MANUAL_TTL_MAX_SEC,
   validateManualInvalidationConditions,
+  cancelPendingAutoOrders,
 } from "../lib/manualOrders";
 import { startBotProcess } from "./bots";
 import { logger } from "../lib/logger";
@@ -59,6 +60,7 @@ function serializeOrder(row: typeof manualOrdersTable.$inferSelect) {
     limit_price: row.limit_price ?? null,
     status: row.status,
     cancel_requested: Boolean(row.cancel_requested),
+    source: row.source || "manual",
     note: row.note,
     result,
     created_at: row.created_at,
@@ -200,6 +202,7 @@ router.post("/", async (req, res) => {
         invalidation,
         invalidation_conditions: invalidationConditions,
         status: "pending",
+        source: "manual",
         created_at: now,
       })
       .returning();
@@ -382,8 +385,12 @@ router.post("/claim", async (req, res) => {
   try {
     await ensureManualOrdersTable();
     // При неактивной лицензии бот не забирает новые заявки, но уже открытые
-    // позиции и их сопровождение продолжают работать.
-    if (!licenseStatus().canStartNewEntries) {
+    // позиции и их сопровождение продолжают работать. Pending auto-заявки
+    // при этом отменяем, чтобы они не исполнились после восстановления PRO.
+    const lic = licenseStatus();
+    const proActive = lic.edition === "pro" && lic.licensed && lic.canStartNewEntries;
+    if (!lic.canStartNewEntries) {
+      await cancelPendingAutoOrders("cancelled: license inactive").catch(() => {});
       return res.json({ ok: true, order: null });
     }
     const symbol = String(req.body?.symbol ?? "").trim().toUpperCase();
@@ -394,36 +401,55 @@ router.post("/claim", async (req, res) => {
       req.body?.claim_token ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`,
     ).slice(0, 120);
     const supportsLimit = req.body?.supports_limit === true;
-    const [candidate] = await db
-      .select()
-      .from(manualOrdersTable)
-      .where(and(
-        eq(manualOrdersTable.status, "pending"),
-        eq(manualOrdersTable.symbol, symbol),
-      ))
-      .orderBy(manualOrdersTable.id)
-      .limit(1);
-    if (!candidate) return res.json({ ok: true, order: null });
-    // Старый бот (без поддержки лимитов) не должен забрать limit-заявку и
-    // исполнить её как рыночную. Она ждёт в pending обновлённый процесс.
-    if ((candidate.order_type || "market").toLowerCase() === "limit" && !supportsLimit) {
-      return res.json({ ok: true, order: null });
-    }
     const now = new Date().toISOString();
-    const claimed = await db
-      .update(manualOrdersTable)
-      .set({ status: "claimed", claim_token: claimToken, claimed_at: now })
-      .where(and(
-        eq(manualOrdersTable.id, candidate.id),
-        eq(manualOrdersTable.status, "pending"),
-      ))
-      .returning();
-    const row = claimed[0];
-    if (!row) return res.json({ ok: true, order: null });
-    return res.json({
-      ok: true,
-      order: { ...serializeOrder(row), claim_token: claimToken },
-    });
+    for (;;) {
+      const [candidate] = await db
+        .select()
+        .from(manualOrdersTable)
+        .where(and(
+          eq(manualOrdersTable.status, "pending"),
+          eq(manualOrdersTable.symbol, symbol),
+        ))
+        .orderBy(manualOrdersTable.id)
+        .limit(1);
+      if (!candidate) return res.json({ ok: true, order: null });
+      // AUTO-заявка исполняется только при активном PRO (edition=pro,
+      // действующая лицензия). В FREE canStartNewEntries тоже true, поэтому
+      // отдельная проверка обязательна: иначе бот забрал бы auto-заявку в FREE.
+      if ((candidate.source || "manual") === "auto" && !proActive) {
+        await db
+          .update(manualOrdersTable)
+          .set({
+            status: "cancelled",
+            note: candidate.note ?? "cancelled: PRO inactive",
+            processed_at: now,
+          })
+          .where(and(
+            eq(manualOrdersTable.id, candidate.id),
+            eq(manualOrdersTable.status, "pending"),
+          ));
+        continue;
+      }
+      // Старый бот (без поддержки лимитов) не должен забрать limit-заявку и
+      // исполнить её как рыночную. Она ждёт в pending обновлённый процесс.
+      if ((candidate.order_type || "market").toLowerCase() === "limit" && !supportsLimit) {
+        return res.json({ ok: true, order: null });
+      }
+      const claimed = await db
+        .update(manualOrdersTable)
+        .set({ status: "claimed", claim_token: claimToken, claimed_at: now })
+        .where(and(
+          eq(manualOrdersTable.id, candidate.id),
+          eq(manualOrdersTable.status, "pending"),
+        ))
+        .returning();
+      const row = claimed[0];
+      if (!row) return res.json({ ok: true, order: null });
+      return res.json({
+        ok: true,
+        order: { ...serializeOrder(row), claim_token: claimToken },
+      });
+    }
   } catch (e: any) {
     logger.warn({ err: e?.message || String(e) }, "[manual-orders] claim failed");
     return res.status(500).json({ ok: false, error: e?.message || "failed" });

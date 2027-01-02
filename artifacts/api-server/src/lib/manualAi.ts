@@ -109,6 +109,19 @@ function manualAiEnvKey(provider: ManualAiProvider): string {
   return sharedAiEnvValue("GROQ_API_KEY").trim();
 }
 
+/** Есть ли на сервере API-ключ для указанного vision-провайдера. */
+export function manualAiProviderHasKey(provider: ManualAiProvider): boolean {
+  return manualAiEnvKey(provider).length > 0;
+}
+
+/** Имя env-переменной ключа провайдера (для подсказок в UI/ошибках). */
+export function manualAiKeyEnvName(provider: ManualAiProvider): string {
+  if (provider === "gemini") return "GEMINI_API_KEY";
+  if (provider === "openrouter") return "OPENROUTER_API_KEY";
+  if (provider === "openrouter_paid") return "PAID_AI_OPENROUTER_API_KEY";
+  return "GROQ_API_KEY";
+}
+
 export function manualAiPaidAvailable(): boolean {
   const lic = licenseStatus();
   return lic.edition === "pro" && lic.licensed && lic.canStartNewEntries;

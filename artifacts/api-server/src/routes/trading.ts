@@ -370,6 +370,51 @@ async function loadAllOccupiedSymbols(): Promise<string[]> {
   return unionWithExchange(await dbOpenSymbols(0));
 }
 
+export interface TradingSlotSnapshot {
+  max_positions: number;
+  max_positions_with_expired: number;
+  max_positions_ignore_after_hours: number;
+  /** Открытые позиции в окне max_positions (БД + биржа). */
+  positions_open: number;
+  /** Живые резервы слотов (ещё не попавшие в БД). */
+  positions_reserved: number;
+  /** Занятые слоты обычного лимита = positions_open + positions_reserved. */
+  occupied: number;
+  /** Все открытые позиции без окна «протухания» + резервы. */
+  total_open: number;
+  /** Жёсткий лимит max_positions_with_expired (0 = без лимита). */
+  total_limit: number;
+}
+
+/**
+ * Снапшот лимитов слотов для авторежима: те же readConfig/слоты/занятые
+ * символы, что использует /trading/check. Авторежим сам уменьшает доступные
+ * слоты по мере создания заявок в рамках одного тика.
+ */
+export async function tradingSlotSnapshot(): Promise<TradingSlotSnapshot> {
+  const cfg = readConfig();
+  const st = await slots.inspect(
+    () => loadOccupiedSymbols(cfg.max_positions_ignore_after_hours * 60),
+  );
+  let totalOpen = st.occupied;
+  try {
+    const all = await loadAllOccupiedSymbols();
+    totalOpen = new Set<string>([...all]).size + st.reserved;
+  } catch {
+    totalOpen = st.occupied;
+  }
+  return {
+    max_positions: cfg.max_positions,
+    max_positions_with_expired: cfg.max_positions_with_expired,
+    max_positions_ignore_after_hours: cfg.max_positions_ignore_after_hours,
+    positions_open: st.open,
+    positions_reserved: st.reserved,
+    occupied: st.occupied,
+    total_open: totalOpen,
+    total_limit: cfg.max_positions_with_expired,
+  };
+}
+
 // Точечная проверка «есть ли позиция по символу на бирже». Нужна только когда
 // слот уже занят и запрос информационный (reverse-нога). Кэш на символ, чтобы
 // ретраи заблокированной цепочки (раз в тик) не жгли weight.

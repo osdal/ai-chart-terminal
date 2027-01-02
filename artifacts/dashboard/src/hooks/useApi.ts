@@ -1,4 +1,4 @@
-import { getApiBase } from "../lib/envMode";
+import { getApiBase, getApiBaseForTradingEnv, type TradingEnv } from "../lib/envMode";
 
 // По умолчанию ходим на ОТНОСИТЕЛЬНЫЙ /api: запрос уходит на тот же vite-сервер,
 // который отдаёт дашборд, и проксируется в нужный API (см. vite.config.ts).
@@ -1824,5 +1824,184 @@ export async function updateBannerLink(id: number, link: string): Promise<Banner
 export async function deleteBanner(id: number): Promise<{ ok: boolean; deleted: number }> {
   return bannerManageRequest<{ ok: boolean; deleted: number }>(`/banners/manage/${id}`, {
     method: "DELETE",
+  });
+}
+
+// ── Авторежим торговли (PRO) ────────────────────────────────────────────────
+// Управление идёт независимо для LIVE и TESTNET через явный base окружения:
+// getApiBaseForTradingEnv(env) → /api для своего стека, /api-alt для другого.
+
+export type AutoModeAiProvider =
+  | "auto"
+  | "openrouter_paid"
+  | "gemini"
+  | "openrouter"
+  | "groq";
+
+export interface AutoModeQuotaInfo {
+  automaticAvailable: boolean;
+  unlimited: boolean;
+  limit: number;
+  used: number;
+  remaining: number;
+}
+
+export interface AutoModeAiStatus {
+  automaticAvailable: boolean;
+  freeAiLimitPerDollar: number;
+  freeProviders: string[];
+  paidProvider: string;
+  quota: AutoModeQuotaInfo;
+  paidModelPresets: string[];
+  paidDefaultModel: string;
+}
+
+export interface AutoModeResolvedAi {
+  choice: AutoModeAiProvider;
+  provider: string;
+  model: string;
+  configured: boolean;
+  reason: string | null;
+}
+
+export interface AutoModeLicenseView {
+  edition: "free" | "pro";
+  hostedSite: boolean;
+  status: string;
+  licensed: boolean;
+  demo?: boolean;
+  canStartNewEntries: boolean;
+  maxActivePairs: number;
+  paidUntil: string | null;
+  paidDaysTotal: number | null;
+  message: string | null;
+}
+
+export interface AutoModePairMetrics {
+  recommendation_score: number | null;
+  atr_pct: number | null;
+  ema_dev_pct: number | null;
+  move_pct: number | null;
+  price: number | null;
+  ema_trend: string | null;
+  atr_regime: string | null;
+}
+
+export interface AutoModeTickPair {
+  symbol: string;
+  action: string;
+  reason: string | null;
+  picked_by: string[];
+  metrics: AutoModePairMetrics | null;
+  direction?: "LONG" | "SHORT" | "WAIT" | null;
+  order_type?: "market" | "limit" | null;
+  order_id?: number | null;
+  entry?: number | null;
+  sl?: number | null;
+  tp?: number | null;
+  base_price?: number | null;
+  sl_pct?: number | null;
+  tp_pct?: number | null;
+  volume_usd?: number | null;
+  confidence?: number | null;
+  provider?: string | null;
+  model?: string | null;
+  ai_reason?: string | null;
+}
+
+export interface AutoModeTickRecord {
+  at: string;
+  trigger: string;
+  status: "running" | "ok" | "error" | "disabled";
+  selected_count: number;
+  analyzed: number;
+  orders_created: number;
+  pairs: AutoModeTickPair[];
+  error: string | null;
+  duration_ms: number;
+}
+
+export interface AutoModeStatus {
+  env: string;
+  enabled: boolean;
+  volume_usd: number;
+  ai_provider: AutoModeAiProvider;
+  ai_model: string;
+  provider_choices: AutoModeAiProvider[];
+  next_tick_at: string | null;
+  last_tick_at: string | null;
+  last_tick_status: string | null;
+  last_error: string | null;
+  updated_at: string;
+  pro_active: boolean;
+  license: AutoModeLicenseView;
+  resolved_ai: AutoModeResolvedAi;
+  ai_status: AutoModeAiStatus;
+  interval_ms: number;
+  history: AutoModeTickRecord[];
+}
+
+export interface AutoModeSettingsPatch {
+  enabled?: boolean;
+  volume_usd?: number;
+  ai_provider?: AutoModeAiProvider;
+  ai_model?: string;
+}
+
+async function autoModeRequest<T>(
+  env: TradingEnv,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  const base = getApiBaseForTradingEnv(env);
+  const hasJsonBody = init.body !== undefined;
+  try {
+    const r = await fetch(`${base}/auto-mode${path}`, {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        ...(hasJsonBody ? { "Content-Type": "application/json" } : {}),
+        ...(init.headers || {}),
+      },
+      signal: ctrl.signal,
+    });
+    let data: any = null;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    if (!r.ok) {
+      const err = new Error(
+        String(data?.error || data?.message || `API авторежима ${r.status}`),
+      ) as Error & { status?: number; code?: string };
+      err.status = r.status;
+      err.code = data?.code;
+      throw err;
+    }
+    return data as T;
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "AbortError") {
+      throw new Error(`API авторежима (${env}) не ответил вовремя (таймаут)`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function fetchAutoModeStatus(env: TradingEnv): Promise<AutoModeStatus> {
+  return autoModeRequest<AutoModeStatus>(env, "");
+}
+
+export function saveAutoModeSettings(
+  env: TradingEnv,
+  patch: AutoModeSettingsPatch,
+): Promise<AutoModeStatus & { ok?: boolean }> {
+  return autoModeRequest<AutoModeStatus & { ok?: boolean }>(env, "", {
+    method: "PUT",
+    body: JSON.stringify(patch),
   });
 }

@@ -52,6 +52,27 @@ export async function cancelPendingManualOrders(note = "cancelled"): Promise<num
 }
 
 /**
+ * Отменяет ещё не забранные ботом auto-заявки (source='auto', status='pending').
+ * Вызывается при выключении авторежима и при потере активного PRO.
+ * Claimed-заявки НЕ трогаем: они уже могли уйти на биржу, бот сам доведёт
+ * позицию и её сопровождение по SL/TP.
+ */
+export async function cancelPendingAutoOrders(
+  note = "cancelled: auto mode",
+): Promise<number> {
+  await ensureManualOrdersTable();
+  const now = new Date().toISOString();
+  const res = await db.run(sql`
+    UPDATE manual_orders
+       SET status = 'cancelled',
+           note = COALESCE(note, ${note}),
+           processed_at = ${now}
+     WHERE source = 'auto' AND status = 'pending'
+  `);
+  return Number((res as { rowsAffected?: number }).rowsAffected ?? 0);
+}
+
+/**
  * Отменяет ручные заявки конкретного символа при остановке/Kill/удалении
  * бота: pending сразу cancelled, claimed получает cancel_requested=1 (бот
  * снимет биржевой лимит и зафиксирует cancelled; если процесс уже убит,

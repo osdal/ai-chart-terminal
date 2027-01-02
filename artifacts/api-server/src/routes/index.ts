@@ -16,6 +16,7 @@ import licenseRouter     from "./license";
 import updatesRouter     from "./updates";
 import settingsRouter    from "./settings";
 import bannersRouter     from "./banners";
+import autoModeRouter    from "./auto-mode";
 
 const router = Router();
 
@@ -37,5 +38,6 @@ router.use("/license",      licenseRouter);
 router.use("/settings/updates", updatesRouter);
 router.use("/settings",     settingsRouter);
 router.use("/banners",     bannersRouter);
+router.use("/auto-mode",   autoModeRouter);
 
 export default router;

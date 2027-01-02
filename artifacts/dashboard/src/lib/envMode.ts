@@ -37,12 +37,22 @@ export function setTradingEnv(env: TradingEnv): void {
 }
 
 /**
- * База для запросов к API. В обычном режиме (совпадает с VITE_THEME) — /api
- * (проксируется в свой стек), в переключённом — /api-alt (vite-прокси ведёт
+ * База для запросов к API конкретного окружения (live/testnet), независимо
+ * от выбранного в cookie режима. В обычном режиме (совпадает с VITE_THEME) —
+ * /api (проксируется в свой стек), в другом — /api-alt (vite-прокси ведёт
  * его в API другого окружения, см. vite.config.ts).
  */
-export function getApiBase(): string {
+export function getApiBaseForTradingEnv(env: TradingEnv): string {
   const configured = ((import.meta.env.VITE_API_URL as string | undefined) || "/api").replace(/\/+$/, "");
   if (/^https?:\/\//i.test(configured)) return configured;
-  return getTradingEnv() === defaultTradingEnv() ? configured : `${configured}-alt`;
+  return env === defaultTradingEnv() ? configured : `${configured}-alt`;
+}
+
+/**
+ * База для запросов к API текущего выбранного режима. В обычном режиме
+ * (совпадает с VITE_THEME) — /api (проксируется в свой стек), в переключённом —
+ * /api-alt (vite-прокси ведёт его в API другого окружения, см. vite.config.ts).
+ */
+export function getApiBase(): string {
+  return getApiBaseForTradingEnv(getTradingEnv());
 }

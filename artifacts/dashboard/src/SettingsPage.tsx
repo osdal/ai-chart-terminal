@@ -34,6 +34,7 @@ import {
   type SettingsSnapshot,
   updateGlobalMaxChainLegs,
 } from "./hooks/useApi";
+import AutoModeCard from "./AutoModeCard";
 import LicensePanel from "./LicensePanel";
 import RegistrationCard from "./RegistrationCard";
 import UpdatesPanel from "./UpdatesPanel";
@@ -1431,6 +1432,8 @@ export default function SettingsPage() {
                     </p>
                   </CardContent>
                 </Card>
+
+                <AutoModeCard onAuthError={handleAuthError} />
 
                 {/* Binance Live / Testnet */}
                 <Card className="border border-[#2b3440] bg-[#161b22]">
