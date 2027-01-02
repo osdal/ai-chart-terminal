@@ -1433,54 +1433,66 @@ export default function SettingsPage() {
                   </CardContent>
                 </Card>
 
-                <AutoModeCard onAuthError={handleAuthError} />
+                <AutoModeCard env={tradingEnv} onAuthError={handleAuthError} />
 
-                {/* Binance Live / Testnet */}
+                {/* Binance: ключи только выбранного окружения */}
                 <Card className="border border-[#2b3440] bg-[#161b22]">
                   <CardHeader className="px-4 pb-2 pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <CardTitle className="flex items-center gap-2 text-base text-[#e6edf3]">
                         <KeyRound className="h-4 w-4 text-[#8b949e]" />
-                        Ключи Binance Futures — Live и Testnet
+                        Ключи Binance Futures — {tradingEnv === "live" ? "Live" : "Testnet"}
                       </CardTitle>
                       <div className="flex flex-wrap items-center gap-2">
-                        <ConfiguredBadge field={snapshot.binanceEnvs.live.apiKey} />
-                        <Badge className="border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]">
-                          Live
-                        </Badge>
-                        <Badge className="border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
-                          Testnet
-                        </Badge>
+                        <ConfiguredBadge field={snapshot.binanceEnvs[tradingEnv].apiKey} />
+                        {tradingEnv === "live" ? (
+                          <Badge className="border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[10px] font-semibold text-red-300">
+                            LIVE · реальные деньги
+                          </Badge>
+                        ) : (
+                          <Badge className="border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-300">
+                            TESTNET · виртуальные деньги
+                          </Badge>
+                        )}
                       </div>
                     </div>
                     <p className="text-[11px] text-[#8b949e]">
-                      Ключи Live пишутся в <span className="font-mono">.env.live</span>, ключи Testnet — в{" "}
-                      <span className="font-mono">.env.testnet</span>. Функционал одинаковый в Free и
-                      PRO. Значения никогда не возвращаются полностью — только маска последних 4
-                      символов.
+                      Показаны ключи выбранного режима; они пишутся в <span className="font-mono">.env.{tradingEnv}</span>. Функционал
+                      одинаковый в Free и PRO. Значения никогда не возвращаются полностью — только
+                      маска последних 4 символов.
                     </p>
                     <p className="text-[11px] text-[#8b949e]">
-                      Регистрация: <a href="https://www.binance.com/register?ref=F8XZ4UVQ" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/register</a> · Ключи API (Live): <a href="https://www.binance.com/en/futures/account/api-management" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/futures/account/api-management</a>
+                      Регистрация: <a href="https://www.binance.com/register?ref=F8XZ4UVQ" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/register</a>
+                      {tradingEnv === "live" ? (
+                        <>
+                          {" · Ключи API (Live): "}
+                          <a href="https://www.binance.com/en/futures/account/api-management" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">binance.com/futures/account/api-management</a>
+                        </>
+                      ) : (
+                        <>
+                          {" · Ключи API (Testnet): "}
+                          <a href="https://testnet.binancefuture.com/" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">testnet.binancefuture.com</a>
+                        </>
+                      )}
                     </p>
                   </CardHeader>
                   <CardContent className="space-y-3 px-4 pb-4">
                     <BinanceEnvCard
-                      envKey="live"
-                      title="Binance Futures Live (реальные деньги)"
-                      hint="Используются live-ботами и live-стеком."
-                      view={snapshot.binanceEnvs.live}
-                      onSave={(key, secret) => saveBinanceKeysForEnv("live", key, secret)}
-                      onDelete={() => deleteBinanceKeysForEnv("live")}
-                      onUpdated={updateSnapshot}
-                      onAuthError={handleAuthError}
-                    />
-                    <BinanceEnvCard
-                      envKey="testnet"
-                      title="Binance Futures Testnet"
-                      hint="Используются отдельным testnet-стеком и testnet-ботами."
-                      view={snapshot.binanceEnvs.testnet}
-                      onSave={(key, secret) => saveBinanceKeysForEnv("testnet", key, secret)}
-                      onDelete={() => deleteBinanceKeysForEnv("testnet")}
+                      key={tradingEnv}
+                      envKey={tradingEnv}
+                      title={
+                        tradingEnv === "live"
+                          ? "Binance Futures Live (реальные деньги)"
+                          : "Binance Futures Testnet (виртуальные деньги)"
+                      }
+                      hint={
+                        tradingEnv === "live"
+                          ? "Используются live-ботами и live-стеком."
+                          : "Используются отдельным testnet-стеком и testnet-ботами."
+                      }
+                      view={snapshot.binanceEnvs[tradingEnv]}
+                      onSave={(key, secret) => saveBinanceKeysForEnv(tradingEnv, key, secret)}
+                      onDelete={() => deleteBinanceKeysForEnv(tradingEnv)}
                       onUpdated={updateSnapshot}
                       onAuthError={handleAuthError}
                     />
@@ -1494,20 +1506,28 @@ export default function SettingsPage() {
                       <CardTitle className="text-base text-[#e6edf3]">
                         Бесплатный ИИ для AI-разбора
                       </CardTitle>
-                      <Badge
-                        className={
-                          isProActive
-                            ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
-                            : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
-                        }
-                      >
-                        {isProActive ? "доступен" : "только в PRO"}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge className="border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#c9d1d9]">
+                          общий ключ для Live и Testnet
+                        </Badge>
+                        <Badge
+                          className={
+                            isProActive
+                              ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                              : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
+                          }
+                        >
+                          {isProActive ? "доступен" : "только в PRO"}
+                        </Badge>
+                      </div>
                     </div>
                     <p className="text-[11px] text-[#8b949e]">
-                      Gemini, Groq и OpenRouter-free доступны только в PRO: 10 использований за
-                      каждый $1 доната (оплаченные дни × 10). Ключи задаются здесь, в браузере
-                      ключ не вводится.
+                      Один ключ на установку, общий для Live и Testnet: сохраняется сразу в{" "}
+                      <span className="font-mono">.env.live</span> и{" "}
+                      <span className="font-mono">.env.testnet</span>. Gemini, Groq и
+                      OpenRouter-free доступны только в PRO (в TESTNET — ДЕМО PRO без лицензии): 10
+                      использований за каждый $1 доната (оплаченные дни × 10). Ключ вводится здесь,
+                      в браузере не хранится.
                     </p>
                     <p className="text-[11px] text-[#8b949e]">
                       Регистрация: <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">aistudio.google.com</a> · <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">openrouter.ai/keys</a> · <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">console.groq.com/keys</a>
@@ -1561,20 +1581,29 @@ export default function SettingsPage() {
                       <CardTitle className="text-base text-[#e6edf3]">
                         Платный ИИ — OpenRouter PRO
                       </CardTitle>
-                      <Badge
-                        className={
-                          isProActive
-                            ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
-                            : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
-                        }
-                      >
-                        {isProActive ? "доступен" : "только в PRO"}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge className="border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#c9d1d9]">
+                          общий ключ для Live и Testnet
+                        </Badge>
+                        <Badge
+                          className={
+                            isProActive
+                              ? "border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                              : "border border-[#2b3440] bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#8b949e]"
+                          }
+                        >
+                          {isProActive ? "доступен" : "только в PRO"}
+                        </Badge>
+                      </div>
                     </div>
                     <p className="text-[11px] text-[#8b949e]">
-                      Ключ OpenRouter используется только при активном PRO (на сайте — переключатель
-                      режима ниже, локально — действующая лицензия). Модель выбирается в окне ручной заявки
-                      при заказе анализа. Ключ не принимается из браузера — только из настроек сервера.
+                      Один ключ на установку, общий для Live и Testnet: сохраняется сразу в{" "}
+                      <span className="font-mono">.env.live</span> и{" "}
+                      <span className="font-mono">.env.testnet</span>. Ключ OpenRouter используется
+                      только при активном PRO (на сайте — переключатель режима ниже, локально —
+                      действующая лицензия; в TESTNET — ДЕМО PRO без лицензии). Модель выбирается в
+                      окне ручной заявки при заказе анализа. Ключ не принимается из браузера — только
+                      из настроек сервера.
                     </p>
                     <p className="text-[11px] text-[#8b949e]">
                       Регистрация: <a href="https://openrouter.ai" target="_blank" rel="noreferrer" className="text-sky-300 underline decoration-[#2b3440] underline-offset-2">openrouter.ai</a>
@@ -1626,8 +1655,10 @@ export default function SettingsPage() {
                       <>
                         <p className="text-xs leading-relaxed text-[#8b949e]">
                           Переключатель действует вручную без оплаты и применяется сразу к новым
-                          действиям: запуску новых пар и новым ручным заявкам. Уже запущенные боты
-                          не останавливаются.
+                          действиям: запуску новых пар и новым ручным заявкам. Уже запущенные
+                          боты не останавливаются. Переключатель касается только LIVE; на
+                          TESTNET всегда работает ДЕМО PRO: 66 пар, авторежим и автоматический
+                          ИИ доступны без лицензии.
                         </p>
                         <div className="grid gap-2 sm:grid-cols-2">
                           <button
@@ -1649,7 +1680,7 @@ export default function SettingsPage() {
                               ) : null}
                             </div>
                             <div className="mt-0.5 text-[11px] text-[#8b949e]">
-                              Одновременно активна 1 пара
+                              Одновременно активна 1 пара (на LIVE)
                             </div>
                           </button>
                           <button
@@ -1671,7 +1702,7 @@ export default function SettingsPage() {
                               ) : null}
                             </div>
                             <div className="mt-0.5 text-[11px] text-[#8b949e]">
-                              Все 66 пар одновременно + платный AI
+                              Все 66 пар одновременно + платный AI (на LIVE)
                             </div>
                           </button>
                         </div>
@@ -1723,8 +1754,8 @@ export default function SettingsPage() {
                   </CardHeader>
                   <CardContent className="space-y-2 px-4 pb-4">
                     <p className="text-[11px] text-[#6e7681]">
-                      Ограничивает максимальную длину reverse-цепочки для всех ботов этого
-                      окружения (live/testnet). 0 = без лимита. Пустое значение сбросит
+                      Ограничивает максимальную длину reverse-цепочки для всех ботов
+                      выбранного окружения (Live/Testnet). 0 = без лимита. Пустое значение сбросит
                       глобальный override — используются per-bot значения из YAML.
                     </p>
                     <div className="flex items-center gap-2">

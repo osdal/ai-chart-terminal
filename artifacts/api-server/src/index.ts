@@ -246,7 +246,7 @@ async function startup(): Promise<void> {
     stopLicenseMonitor = startLicenseMonitor();
     // Локальная установка: периодическая проверка обновлений (на сайте — no-op).
     stopUpdateMonitor = startUpdateMonitor();
-    // Авторежим торговли (PRO): планировщик живёт в API-процессе без браузера.
+    // Авторежим торговли (Auto LIVE / Auto TESTNET; TESTNET — демо PRO, LIVE — только PRO): планировщик живёт в API-процессе без браузера.
     stopAutoModeScheduler = startAutoModeScheduler();
     // Мониторинг бана Binance: одно Telegram-уведомление на каждый новый ban_until_ms.
     // Без TELEGRAM_BOT_TOKEN событие пишется в data/binance_ban_events_<env>.log.

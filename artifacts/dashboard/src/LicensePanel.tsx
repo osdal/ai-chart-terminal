@@ -65,6 +65,24 @@ export default function LicensePanel({
 
   if (!license) return null;
 
+  if (license.demo) {
+    return (
+      <Card className="border border-[#2b3440] bg-[#161b22]">
+        <CardContent className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          <span className="text-sm font-semibold text-[#e6edf3]">TESTNET</span>
+          <Badge className="border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+            ДЕМО PRO
+          </Badge>
+          <span className="text-xs text-emerald-300">лицензия не нужна</span>
+          <span className="text-xs text-[#8b949e]">
+            66 пар, авторежим и автоматический ИИ доступны без оплаты. На LIVE нужна лицензия PRO.
+          </span>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (license.hostedSite) {
     const pro = license.edition === "pro";
     return (
@@ -144,16 +162,6 @@ export default function LicensePanel({
       setBusy(null);
     }
   };
-
-  if ((license as { demo?: boolean }).demo) {
-    return (
-      <Card className="border border-[#2b3440] bg-[#161b22]">
-        <CardContent className="p-4 text-sm text-[#f0b90b]">
-          {license.message} <a className="underline" href={license.manageUrl} target="_blank" rel="noreferrer">Получить PRO</a>
-        </CardContent>
-      </Card>
-    );
-  }
 
   if (!isPro) {
     return (

@@ -395,22 +395,26 @@ export function currentInstallationId(): string | null {
 }
 
 export function licenseStatus(): LicenseStatus {
-  if (SITE_ADMIN_MODE) {
-    return getSiteMode() === "pro" ? hostedProStatus() : freeStatus(true);
-  }
-  // Клиентский testnet: все функции PRO открыты для пробы. Требуются оба
-  // признака, чтобы демо никогда не включилось на реальном счёте.
+  // TESTNET — всегда ДЕМО PRO: 66 пар, авторежим и автоматический ИИ без
+  // лицензии и квоты. Действует и на владельческом сайте, и в локальном
+  // клиенте; требуются оба признака, чтобы демо никогда не включилось на
+  // реальном счёте. Переключатель FREE/PRO владельческого сайта управляет
+  // только LIVE-окружением.
   if (
     process.env.BOT_ENV === "testnet" &&
     process.env.BINANCE_TESTNET === "true"
   ) {
     return {
       ...hostedProStatus(),
-      hostedSite: false,
+      hostedSite: SITE_ADMIN_MODE,
       demo: true,
-      manageUrl: MANAGE_URL,
-      message: "ДЕМО PRO (testnet): 66 пар и автоматический ИИ. На реальном счёте — по лицензии.",
+      manageUrl: SITE_ADMIN_MODE ? "/settings" : MANAGE_URL,
+      message:
+        "ДЕМО PRO (TESTNET): лицензия не нужна — доступны 66 пар, авторежим и автоматический ИИ. На LIVE нужна лицензия PRO.",
     };
+  }
+  if (SITE_ADMIN_MODE) {
+    return getSiteMode() === "pro" ? hostedProStatus() : freeStatus(true);
   }
   // В клиентских сборках (free и paid) действует единая логика: активная
   // лицензия — PRO, иначе FREE (1 пара, ручной ИИ, ручные заявки).

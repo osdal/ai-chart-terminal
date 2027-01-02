@@ -537,3 +537,35 @@ test("POST /api/manual-orders/claim: auto-заявка не выдаётся в 
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("TESTNET (BOT_ENV=testnet, BINANCE_TESTNET=true) — демо PRO: лицензия не нужна, авторежим доступен", async () => {
+  const license = await import("../src/lib/license.ts");
+  const autoMode = await import("../src/lib/autoMode.ts");
+  const aiQuota = await import("../src/lib/aiQuota.ts");
+  const manualAi = await import("../src/lib/manualAi.ts");
+  const oldBotEnv = process.env.BOT_ENV;
+  const oldBinanceTestnet = process.env.BINANCE_TESTNET;
+  process.env.BOT_ENV = "testnet";
+  process.env.BINANCE_TESTNET = "true";
+  try {
+    const st = license.licenseStatus();
+    assert.equal(st.edition, "pro");
+    assert.equal(st.licensed, true);
+    assert.equal(st.canStartNewEntries, true);
+    assert.equal(st.maxActivePairs, 66);
+    assert.equal(st.demo, true);
+    assert.equal(autoMode.autoModeProActive(), true);
+    const status = autoMode.getAutoModeStatus();
+    assert.equal(status.pro_active, true);
+    // ДЕМО PRO: автоматический ИИ доступен без квоты.
+    const quota = aiQuota.aiQuotaForLicense(st);
+    assert.equal(quota.automaticAvailable, true);
+    assert.equal(quota.unlimited, true);
+    assert.equal(manualAi.manualAiStatus().quota.unlimited, true);
+  } finally {
+    if (oldBotEnv === undefined) delete process.env.BOT_ENV;
+    else process.env.BOT_ENV = oldBotEnv;
+    if (oldBinanceTestnet === undefined) delete process.env.BINANCE_TESTNET;
+    else process.env.BINANCE_TESTNET = oldBinanceTestnet;
+  }
+});

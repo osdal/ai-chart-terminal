@@ -721,31 +721,40 @@ function AutoModeEnvPanel({
 }
 
 export default function AutoModeCard({
+  env,
   onAuthError,
 }: {
+  env: TradingEnv;
   onAuthError?: (e: unknown) => void;
 }) {
+  const isLive = env === "live";
   return (
     <Card className="border border-[#2b3440] bg-[#161b22]">
       <CardHeader className="px-4 pb-2 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base text-[#e6edf3]">
-            Авторежим торговли (PRO)
+            Авторежим торговли — {isLive ? "LIVE" : "TESTNET"}
           </CardTitle>
-          <Badge className="border border-[#f0b90b]/40 bg-[#f0b90b]/10 px-2 py-0.5 text-[10px] font-semibold text-[#f0b90b]">
-            только PRO
-          </Badge>
+          {isLive ? (
+            <Badge className="border border-[#f0b90b]/40 bg-[#f0b90b]/10 px-2 py-0.5 text-[10px] font-semibold text-[#f0b90b]">
+              только PRO
+            </Badge>
+          ) : (
+            <Badge className="border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+              ДЕМО PRO · доступно всегда
+            </Badge>
+          )}
         </div>
         <p className="text-[11px] leading-relaxed text-[#8b949e]">
           Сервер сам раз в 15 минут выбирает пары по рейтингам (15m), рисует график,
-          спрашивает ИИ и создаёт рыночные заявки. LIVE и TESTNET управляются независимо.
+          спрашивает ИИ и создаёт рыночные заявки. Показаны настройки выбранного режима
+          ({isLive ? "LIVE" : "TESTNET"}); переключить окружение можно переключателем Live / Testnet.
           Ручные заявки не блокируются. При выключении или окончании PRO открытые позиции
           продолжают сопровождаться, новые входы не создаются.
         </p>
       </CardHeader>
       <CardContent className="space-y-3 px-4 pb-4">
-        <AutoModeEnvPanel env="live" onAuthError={onAuthError} />
-        <AutoModeEnvPanel env="testnet" onAuthError={onAuthError} />
+        <AutoModeEnvPanel key={env} env={env} onAuthError={onAuthError} />
       </CardContent>
     </Card>
   );

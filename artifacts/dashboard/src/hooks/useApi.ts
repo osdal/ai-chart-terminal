@@ -1302,6 +1302,8 @@ export type LicenseState =
 export interface LicenseStatus {
   edition: LicenseEdition;
   hostedSite?: boolean;
+  /** TESTNET всегда работает как ДЕМО PRO: без лицензии и квоты. */
+  demo?: boolean;
   status: LicenseState;
   licensed: boolean;
   canStartNewEntries: boolean;
@@ -1827,7 +1829,7 @@ export async function deleteBanner(id: number): Promise<{ ok: boolean; deleted: 
   });
 }
 
-// ── Авторежим торговли (PRO) ────────────────────────────────────────────────
+// ── Авторежим торговли (Auto LIVE / Auto TESTNET; TESTNET — демо PRO, LIVE — только PRO) ──
 // Управление идёт независимо для LIVE и TESTNET через явный base окружения:
 // getApiBaseForTradingEnv(env) → /api для своего стека, /api-alt для другого.
 
